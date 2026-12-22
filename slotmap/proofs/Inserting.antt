@@ -1,0 +1,186 @@
+-- Copyright 2026 The slotmap-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What `insert` does: a value goes to a new slot at the end, or to a vacant one under a later version.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌, ◌-◌, ◌^◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same
+from Rattle.slab.specs use Slab, flat as slab_flat, get as slab_get, inserted, vacant_key
+from Rattle.slotmap.crate.proofs.Cells use
+    at_before_end, at_end, at_past_end, bool_cases, cell_at, cell_out, cells_append, cells_set, count_live, eqb_false,
+    eqb_ne, eqb_refl, eqb_true, length_cells, live, live_append, live_le, live_none, live_set, live_some, some_inj, some_none
+from Rattle.slotmap.crate.proofs.Lending use Fits
+from Rattle.slotmap.crate.proofs.Writes use DeadCell, View, at_none, sets_at, sets_end, unborn_at, unborn_none
+from Rattle.slotmap.specs use Cells, Key, Sets, Unborn, cells, count, flat
+from native.Bool use eqb
+from native.List use get_elem?, length, length-append, length-set, set
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub cond_none : {A : Type 0} (b : Bool) → ◌≡◌ {A = Option A} (cond b none none) none
+cond_none true = refl
+cond_none false = refl
+
+-- Where the slab put the value.
+pub shape : {T : Type 0} (slab new : Slab T) (idx : ℕ) (x : T) → idx ≡ vacant_key slab → new ≡ inserted slab x
+    → slab_get new idx ≡ some x
+    → ((idx ≡ length slab.slots) × (new.slots ≡ slab.slots ++ [ some x ]))
+      ⊎ ((idx < length slab.slots) × (new.slots ≡ set slab.slots idx (some x)))
+shape {T} slab new idx x ek en eg = go slab.vacant refl
+  where
+    go : (l : List ℕ) → slab.vacant ≡ l
+        → ((idx ≡ length slab.slots) × (new.slots ≡ slab.slots ++ [ some x ]))
+          ⊎ ((idx < length slab.slots) × (new.slots ≡ set slab.slots idx (some x)))
+    go [] e =
+        inl ( ek ∙ ap (λ v. vacant_key (record { slots = slab.slots; vacant = v })) e
+            , ap (λ s. s.slots) en ∙ ap (λ v. (inserted (record { slots = slab.slots; vacant = v }) x).slots) e )
+    go (k ∷ rest) e =
+        let at : idx ≡ k = ek ∙ ap (λ v. vacant_key (record { slots = slab.slots; vacant = v })) e in
+        let slots : new.slots ≡ set slab.slots idx (some x) =
+            ap (λ s. s.slots) en ∙ ap (λ v. (inserted (record { slots = slab.slots; vacant = v }) x).slots) e
+            ∙ ap (λ j. set slab.slots j (some x)) (sym at) in
+        let cases : (idx < length slab.slots) ⊎ (length slab.slots ≤ idx) = omega in
+        elim cases [
+          | inl lt ↦ inr (lt, slots)
+          | inr ge ↦
+              let out : get_elem? new.slots idx ≡ none =
+                  ap (λ l. get_elem? l idx) slots
+                  ∙ at_none (set slab.slots idx (some x)) idx (omega only (ge, length-set slab.slots idx (some x))) in
+              absurd (some_none (sym eg ∙ ap slab_flat out))
+        ]
+
+mod _ {V : Type 0} where
+  -- What `insert` did, in the words of the versions and the slots.
+  pub record Step (vs : List ℕ) (ss : List (Option (Option V))) (vs2 : List ℕ) (ss2 : List (Option (Option V)))
+      (n idx version : ℕ) (x : V) : Type 0 where
+    pub fits : Fits vs ss n
+    pub way : ((idx ≡ length vs) × (vs2 ≡ vs ++ [ 1 ]) × (ss2 ≡ ss ++ [ some (some x) ]) × (version ≡ 1)
+                × (length vs < 2 ^ 32 - 2))
+            ⊎ ((e : ℕ) × (get_elem? vs idx ≡ some e) × (get_elem? ss idx ≡ some none) × (vs2 ≡ set vs idx (e + 1))
+                × (ss2 ≡ set ss idx (some (some x))) × (version ≡ e + 1))
+
+  mod _ {vs : List ℕ} {ss : List (Option (Option V))} {vs2 : List ℕ} {ss2 : List (Option (Option V))}
+      {n idx version : ℕ} {x : V} (step : Step vs ss vs2 ss2 n idx version x) where
+
+    pub step_after : Sets (idx, version) (some x) (cells vs ss) (cells vs2 ss2)
+    step_after =
+        elim step.way [
+          | inl a ↦
+              let grown : cells vs2 ss2 ≡ cells vs ss ++ [ (1, some x) ] =
+                  ap (λ l. cells l ss2) a.1 ∙ ap (cells (vs ++ [ 1 ])) a.2
+                  ∙ cells_append vs ss 1 (some (some x)) step.fits.0 in
+              subst (λ m. Sets (idx, version) (some x) (cells vs ss) m) (sym grown)
+                (sets_end (cells vs ss) 1 (some x) (idx, version) (a.0 ∙ sym (length_cells vs ss step.fits.0)) a.3)
+          | inr b ↦
+              let e = b.0 in
+              let cell : get_elem? (cells vs ss) idx ≡ some (e, none) = cell_at vs ss idx e none b.1 b.2 in
+              let written : cells vs2 ss2 ≡ set (cells vs ss) idx (e + 1, some x) =
+                  ap (λ l. cells l ss2) b.3 ∙ ap (cells (set vs idx (e + 1))) b.4 ∙ cells_set vs ss idx (e + 1) (some (some x)) in
+              let on : eqb (e + 1) version ≡ true = subst (λ k. eqb (e + 1) k ≡ true) (sym b.5) (eqb_refl (e + 1)) in
+              let sets = sets_at (cells vs ss) idx (e, none) (e + 1, some x) (idx, version) refl cell
+                  (λ k off.
+                    let away : eqb (e + 1) k ≡ false = eqb_ne (e + 1) k (λ p. eqb_false k version off (sym p ∙ sym b.5)) in
+                    ap (λ bb. cond bb (some x) none) away ∙ sym (cond_none (eqb e k)))
+                  (λ k d. elim d [ | inl lt ↦ inl (omega only (lt)) | inr p ↦ inl (omega only (p.0)) ]) in
+              subst (λ m. Sets (idx, version) (some x) (cells vs ss) m) (sym written)
+                (subst (λ v. Sets (idx, version) v (cells vs ss) (set (cells vs ss) idx (e + 1, some x)))
+                  (ap (λ bb. cond bb (some x) none) on) sets)
+        ]
+
+    pub step_fresh : Unborn (cells vs ss) (idx, version)
+    step_fresh =
+        elim step.way [
+          | inl a ↦ unborn_none (cells vs ss) (idx, version) (cell_out vs ss idx (omega only (a.0)))
+          | inr b ↦
+              unborn_at (cells vs ss) (idx, version) (b.0, none) (cell_at vs ss idx b.0 none b.1 b.2)
+                (omega only (b.5))
+        ]
+
+    pub step_live : live (cells vs2 ss2) ≡ live (cells vs ss) + 1
+    step_live =
+        elim step.way [
+          | inl a ↦
+              let grown : cells vs2 ss2 ≡ cells vs ss ++ [ (1, some x) ] =
+                  ap (λ l. cells l ss2) a.1 ∙ ap (cells (vs ++ [ 1 ])) a.2
+                  ∙ cells_append vs ss 1 (some (some x)) step.fits.0 in
+              ap live grown ∙ live_append (cells vs ss) (1, some x) ∙ ap (λ k. live (cells vs ss) + k) (live_some 1 x)
+          | inr b ↦
+              let e = b.0 in
+              let cell : get_elem? (cells vs ss) idx ≡ some (e, none) = cell_at vs ss idx e none b.1 b.2 in
+              let written : cells vs2 ss2 ≡ set (cells vs ss) idx (e + 1, some x) =
+                  ap (λ l. cells l ss2) b.3 ∙ ap (cells (set vs idx (e + 1))) b.4 ∙ cells_set vs ss idx (e + 1) (some (some x)) in
+              let moved = live_set (cells vs ss) idx (e, none) (e + 1, some x) cell in
+              ap live written ∙ omega only (moved, live_none e, live_some (e + 1) x)
+        ]
+
+    pub step_counted : count (cells vs2 ss2) ≡ count (cells vs ss) + 1
+    step_counted = count_live (cells vs2 ss2) ∙ step_live ∙ ap (λ k. k + 1) (sym (count_live (cells vs ss)))
+
+    pub step_fits : Fits vs2 ss2 (n + 1)
+    step_fits =
+        let counts : n + 1 ≡ count (cells vs2 ss2) = ap (λ k. k + 1) step.fits.2 ∙ sym step_counted in
+        elim step.way [
+          | inl a ↦
+              let lv : length vs2 ≡ length vs + 1 = ap length a.1 ∙ length-append vs [ 1 ] in
+              let ls : length ss2 ≡ length ss + 1 = ap length a.2 ∙ length-append ss [ some (some x) ] in
+              ( omega only (lv, ls, step.fits.0)
+              , omega only (lv, a.4)
+              , counts
+              , λ at v eat esat.
+                  let cases : (at < length vs) ⊎ ((at ≡ length vs) ⊎ (suc (length vs) ≤ at)) = omega in
+                  elim cases [
+                    | inl lt ↦
+                        step.fits.3 at v
+                          (sym (subst (λ l. get_elem? l at ≡ get_elem? vs at) (sym a.1) (at_before_end {V = V} vs 1 at lt)) ∙ eat)
+                          (sym (subst (λ l. get_elem? l at ≡ get_elem? ss at) (sym a.2)
+                              (at_before_end {V = V} ss (some (some x)) at (subst (λ k. at < k) step.fits.0 lt))) ∙ esat)
+                    | inr rest ↦ elim rest [
+                        | inl there ↦
+                            let here : get_elem? ss2 at ≡ some (some (some x)) =
+                                subst (λ l. get_elem? l at ≡ some (some (some x))) (sym a.2)
+                                  (subst (λ j. get_elem? (ss ++ [ some (some x) ]) j ≡ some (some (some x)))
+                                    (sym (there ∙ step.fits.0)) (at_end {V = V} ss (some (some x)))) in
+                            absurd (some_none (some_inj (sym here ∙ esat)))
+                        | inr past ↦
+                            let out : get_elem? vs2 at ≡ none =
+                                subst (λ l. get_elem? l at ≡ none) (sym a.1) (at_past_end {V = V} vs 1 at past) in
+                            absurd (some_none (sym eat ∙ out))
+                      ]
+                  ]
+              )
+          | inr b ↦
+              ( ap length b.3 ∙ length-set vs idx (b.0 + 1) ∙ step.fits.0 ∙ sym (length-set ss idx (some (some x)))
+                  ∙ sym (ap length b.4)
+              , subst (λ k. k < 2 ^ 32 - 1) (sym (ap length b.3 ∙ length-set vs idx (b.0 + 1))) step.fits.1
+              , counts
+              , λ at v eat esat.
+                  elim (bool_cases (eqb at idx)) [
+                    | inl t ↦
+                        let there : at ≡ idx = eqb_true at idx t in
+                        let below : idx < length ss = at_bound ss idx b.2 in
+                        let here : get_elem? ss2 at ≡ some (some (some x)) =
+                            subst (λ l. get_elem? l at ≡ some (some (some x))) (sym b.4)
+                              (subst (λ j. get_elem? (set ss idx (some (some x))) j ≡ some (some (some x))) (sym there)
+                                (at_set_same ss idx (some (some x)) below)) in
+                        absurd (some_none (some_inj (sym here ∙ esat)))
+                    | inr f ↦
+                        let ne = eqb_false at idx f in
+                        step.fits.3 at v
+                          (sym (ap (λ l. get_elem? l at) b.3 ∙ at_set_other vs idx at (b.0 + 1) ne) ∙ eat)
+                          (sym (ap (λ l. get_elem? l at) b.4 ∙ at_set_other ss idx at (some (some x)) ne) ∙ esat)
+                  ]
+              )
+        ]
+
+    pub step_below : idx < 2 ^ 32 - 1
+    step_below =
+        elim step.way [
+          | inl a ↦ omega only (a.0, step.fits.1)
+          | inr b ↦ omega only (at_bound vs idx b.1, step.fits.1)
+        ]
+
+    pub step_room : n < 2 ^ 32 - 1
+    step_room = omega only (step.fits.2, count_live (cells vs ss), live_le (cells vs ss), length_cells vs ss step.fits.0, step.fits.1)

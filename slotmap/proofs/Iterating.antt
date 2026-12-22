@@ -1,0 +1,87 @@
+-- Copyright 2026 The slotmap-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Walking the slots: each step gives the next pair.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Iterating {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+use Rattle.slotmap.crate.needs {𝓁} as needs
+from Rattle.slab.contracts use Slab-read-Hidden
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
+from Rattle.slotmap.crate.proofs.Cells use
+    cell_at, drop_past, length_cells, pairs_skip, pairs_take, slab_flat_none, slab_flat_some, some_inj, some_none
+from Rattle.slotmap.specs use cells, flat, pairs_from
+from Rattle.slab.specs use Slab, get as slab_get
+from RattleOwnership.References use RefValue
+from native.List use drop, get_elem?, length
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- What the slab's `get` says.
+abbrev pub Reads : {T : Type 0} → Slab T → ℕ → Option (RefValue T) → Type 0
+Reads slab at result = elim result [ some value ↦ slab_get slab at ≡ some value.now | none ↦ slab_get slab at ≡ none ]
+
+pub iter-next_pair-returns-in-Some : ⦃the-Slab-read : Slab-read-Hidden {𝓁}⦄ → needs.iter-next_pair-returns-in-Some-goal
+iter-next_pair-returns-in-Some g known =
+    let fits = known.invariant_of-map.fits in
+    let vs = known.fields_of-map.versions in
+    let ss = known.fields_of-map.slab.slots in
+    let at = known.skip.at in
+    let version : get_elem? vs at ≡ some known.element-value.value =
+        subst (λ l. get_elem? l at ≡ some known.element-value.value) known.deref.ensures.value known.element-value.is in
+    let read : slab_get known.fields_of-map.slab at ≡ some known.in-Some.field-0.now =
+        subst (Reads known.fields_of-map.slab at) known.in-Some.is known.get.ensures.value in
+    let slot : get_elem? ss at ≡ some (some (some known.in-Some-get.field-0)) =
+        slab_flat_some {V = g.V.Value} (get_elem? ss at) (read ∙ ap some known.in-Some-get.is) in
+    let cell = cell_at vs ss at known.element-value.value (some (some known.in-Some-get.field-0)) version slot in
+    let v = known.element-value.value in
+    let x = known.in-Some-get.field-0 in
+    sym known.skip.invariant
+    ∙ subst (λ m. pairs_from at (drop at m) ≡ ((at, v), x) ∷ pairs_from (at + 1) (drop (at + 1) m))
+        (sym known.fields_of-map.is) (pairs_take (cells vs ss) at v x cell)
+
+pub iter-next_pair-skip-preserved : ⦃the-Slab-read : Slab-read-Hidden {𝓁}⦄ → needs.iter-next_pair-skip-preserved-goal
+iter-next_pair-skip-preserved g known =
+    let fits = known.invariant_of-map.fits in
+    let vs = known.fields_of-map.versions in
+    let ss = known.fields_of-map.slab.slots in
+    let at = known.skip.at in
+    let below : at < length vs = subst (λ n. at < n) known.len.ensures.value known.skip-test.is in
+    let some_version = has_some vs at below in
+    let some_slot = has_some ss at (subst (λ n. at < n) fits.0 below) in
+    let empty : some_slot.0 ≡ none ⊎ some_slot.0 ≡ some none =
+        elim known.not-in-Some.branch [
+          | inl way ↦
+              let read : slab_get known.fields_of-map.slab at ≡ none =
+                  subst (Reads known.fields_of-map.slab at) way.in-None.is known.get.ensures.value in
+              elim (slab_flat_none {V = g.V.Value} (get_elem? ss at) read) [
+                | inl out ↦ absurd (some_none (sym some_slot.1 ∙ out))
+                | inr vacant ↦ inl (some_inj (sym some_slot.1 ∙ vacant))
+              ]
+          | inr way ↦
+              let read : slab_get known.fields_of-map.slab at ≡ some way.in-Some.field-0.now =
+                  subst (Reads known.fields_of-map.slab at) way.in-Some.is known.get.ensures.value in
+              inr (some_inj (sym some_slot.1 ∙ slab_flat_some {V = g.V.Value} (get_elem? ss at) (read ∙ ap some way.in-None-get.is)))
+        ] in
+    let cell = cell_at vs ss at some_version.0 some_slot.0 some_version.1 some_slot.1 in
+    let no_value : flat some_slot.0 ≡ none = elim empty [ inl e ↦ ap flat e | inr e ↦ ap flat e ] in
+    ap (λ n. pairs_from n (drop n known.args.map.now)) known.at.is
+    ∙ subst (λ m. pairs_from (at + 1) (drop (at + 1) m) ≡ pairs_from at (drop at m)) (sym known.fields_of-map.is)
+        (pairs_skip (cells vs ss) at (some_version.0, flat some_slot.0) cell no_value)
+    ∙ known.skip.invariant
+
+pub iter-next_pair-returns : ⦃the-Slab-read : Slab-read-Hidden {𝓁}⦄ → needs.iter-next_pair-returns-goal
+iter-next_pair-returns g known =
+    let fits = known.invariant_of-map.fits in
+    let vs = known.fields_of-map.versions in
+    let ss = known.fields_of-map.slab.slots in
+    let at = known.skip.at in
+    let past : length (cells vs ss) ≤ at =
+        subst (λ n. n ≤ at) (sym (length_cells vs ss fits.0)) (subst (λ n. n ≤ at) known.len.ensures.value known.skip-test.is) in
+    let none_left : pairs_from at (drop at known.args.map.now) ≡ [] =
+        ap (λ m. pairs_from at (drop at m)) known.fields_of-map.is ∙ ap (pairs_from at) (drop_past {V = g.V.Value} (cells vs ss) at past) in
+    (sym known.skip.invariant ∙ none_left, none_left)

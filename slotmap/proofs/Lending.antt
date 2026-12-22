@@ -1,0 +1,97 @@
+-- Copyright 2026 The slotmap-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What lending the value of a key does: `get_mut` and the writes after it.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌, ◌-◌, ◌^◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same
+from Rattle.slab.specs use Slab, changed, flat as slab_flat, get as slab_get
+from Rattle.slotmap.crate.proofs.Cells use
+    bool_cases, cell_at, cells_set_slot, count_live, eqb_false, eqb_ne, eqb_refl, eqb_true, live, live_none,
+    live_set, live_some, resolve_slot, set_same, slab_flat_some, some_inj, some_none
+from Rattle.slotmap.crate.proofs.Writes use DeadCell, View, sets_at
+from Rattle.slotmap.specs use Cells, Key, Sets, cells, count, flat, resolve
+from RattleOwnership.References use MutValue
+from native.Bool use eqb
+from native.List use get_elem?, length, length-set, set
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ {V : Type 0} where
+  abbrev pub Fits : List ℕ → List (Option (Option V)) → ℕ → Type 0
+  Fits vs ss n =
+      (length vs ≡ length ss) × (length vs < 2 ^ 32 - 1) × (n ≡ count (cells vs ss))
+      × ((at : ℕ) (version : ℕ) → get_elem? vs at ≡ some version → get_elem? ss at ≡ some none → version < 2 ^ 32 - 1)
+
+  abbrev pub SeenOld : Option (MutValue V) → Option V
+  SeenOld r = elim r [ some value ↦ some value.old | none ↦ none ]
+
+  abbrev pub SeenNew : Option (MutValue V) → Option V
+  SeenNew r = elim r [ some value ↦ some value.new | none ↦ none ]
+
+  abbrev pub Lent : Cells V → Cells V → Key → Option (MutValue V) → Type 0
+  Lent old new key r =
+      elim r [
+        | some value ↦ (resolve old key ≡ some value.old) × Sets key (some value.new) old new
+        | none ↦ (resolve old key ≡ none) × (new ≡ old)
+      ]
+
+  -- A write to one slot of the slab that keeps whether it has a value.
+  pub fits_set : (vs : List ℕ) (ss : List (Option (Option V))) (n i v : ℕ) (s t : Option (Option V))
+      → Fits vs ss n → get_elem? vs i ≡ some v → get_elem? ss i ≡ some s
+      → live ((v, flat t) ∷ []) ≡ live ((v, flat s) ∷ []) → (t ≡ none → v < 2 ^ 32 - 1)
+      → Fits vs (set ss i t) n
+  fits_set vs ss n i v s t fits ev es same vacant =
+      let cell = cell_at vs ss i v s ev es in
+      let moved : live (set (cells vs ss) i (v, flat t)) + live ((v, flat s) ∷ []) ≡ live (cells vs ss) + live ((v, flat t) ∷ []) =
+          live_set (cells vs ss) i (v, flat s) (v, flat t) cell in
+      let lives : live (cells vs (set ss i t)) ≡ live (cells vs ss) =
+          ap live (cells_set_slot vs ss i v t ev) ∙ omega only (moved, same) in
+      ( fits.0 ∙ sym (length-set ss i t)
+      , fits.1
+      , fits.2 ∙ count_live (cells vs ss) ∙ sym lives ∙ sym (count_live (cells vs (set ss i t)))
+      , λ at version eat esat.
+          elim (bool_cases (eqb at i)) [
+            | inl yes_at ↦
+                let there : at ≡ i = eqb_true at i yes_at in
+                let here : get_elem? (set ss i t) i ≡ some t = at_set_same ss i t (at_bound ss i es) in
+                let empty : t ≡ none = some_inj (sym here ∙ subst (λ j. get_elem? (set ss i t) j ≡ some none) there esat) in
+                let versions : version ≡ v = some_inj (sym eat ∙ subst (λ j. get_elem? vs j ≡ some v) (sym there) ev) in
+                subst (λ x. x < 2 ^ 32 - 1) (sym versions) (vacant empty)
+            | inr no_at ↦
+                fits.3 at version eat (sym (at_set_other ss i at t (eqb_false at i no_at)) ∙ esat)
+          ]
+      )
+
+  -- What `get_mut` lends, from what the slab lent.
+  pub lend_slot : (vs : List ℕ) (ss ts : List (Option (Option V))) (key : Key) (v : ℕ) (field : MutValue (Option V))
+      → get_elem? vs key.0 ≡ some v → v ≡ key.1
+      → get_elem? ss key.0 ≡ some (some field.old) → ts ≡ set ss key.0 (some field.new)
+      → (r : Option (MutValue V)) → field.old ≡ SeenOld r → field.new ≡ SeenNew r
+      → Lent (cells vs ss) (cells vs ts) key r
+  lend_slot vs ss ts key v field ev version es et (some m) eo en =
+      let cell : get_elem? (cells vs ss) key.0 ≡ some (v, some m.old) =
+          cell_at vs ss key.0 v (some field.old) ev es ∙ ap (λ o. some (v, o)) eo in
+      let written : cells vs ts ≡ set (cells vs ss) key.0 (v, some m.new) =
+          ap (cells vs) et ∙ cells_set_slot vs ss key.0 v (some field.new) ev ∙ ap (λ o. set (cells vs ss) key.0 (v, o)) en in
+      let on : eqb v key.1 ≡ true = subst (λ k. eqb v k ≡ true) version (eqb_refl v) in
+      let sets : Sets key (View (v, some m.new) key.1) (cells vs ss) (set (cells vs ss) key.0 (v, some m.new)) =
+          sets_at (cells vs ss) key.0 (v, some m.old) (v, some m.new) key refl cell
+            (λ k off.
+              let away : eqb v k ≡ false = eqb_ne v k (λ e. eqb_false k key.1 off (sym e ∙ version)) in
+              ap (λ b. cond b (some m.new) none) away ∙ sym (ap (λ b. cond b (some m.old) none) away))
+            (λ k d. elim d [ | inl lt ↦ inl lt | inr same ↦ absurd (some_none same.1) ]) in
+      ( ap (λ o. elim o [ | some c ↦ cond (eqb c.0 key.1) c.1 none | none ↦ none ]) cell ∙ ap (λ b. cond b (some m.old) none) on
+      , subst (λ new. Sets key (some m.new) (cells vs ss) new) (sym written)
+          (subst (λ x. Sets key x (cells vs ss) (set (cells vs ss) key.0 (v, some m.new))) (ap (λ b. cond b (some m.new) none) on) sets)
+      )
+  lend_slot vs ss ts key v field ev version es et none eo en =
+      let cell : get_elem? (cells vs ss) key.0 ≡ some (v, none) =
+          cell_at vs ss key.0 v (some field.old) ev es ∙ ap (λ o. some (v, o)) eo in
+      let on : eqb v key.1 ≡ true = subst (λ k. eqb v k ≡ true) version (eqb_refl v) in
+      ( ap (λ o. elim o [ | some c ↦ cond (eqb c.0 key.1) c.1 none | none ↦ none ]) cell ∙ ap (λ b. cond b none none) on
+      , ap (cells vs) (et ∙ ap (λ o. set ss key.0 (some o)) (en ∙ sym eo) ∙ set_same {V = V} ss key.0 (some field.old) es)
+      )

@@ -1,0 +1,54 @@
+// Copyright 2026 The slotmap-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Uses a slot map, and proves that a key finds nothing once its value is removed.
+
+ghost { from Rattle.slotmap.specs use is_some, resolve };
+
+use slotmap::{DefaultKey, SlotMap};
+
+/// Puts the value in and takes it out again. Its key finds nothing after that.
+pub fn in_and_out(map: &mut SlotMap<u64>, value: u64) -> DefaultKey
+    ensures { is_some (resolve map.new result) ≡ false }
+    total_if { length map.old < 2 ^ 32 - 2 }
+    panics_only_if { 2 ^ 32 - 2 ≤ length map.old }
+{
+    let key = map.insert(value);
+    map.remove(key);
+    key
+}
+
+#[unconfined]
+fn main() {
+    let mut players: SlotMap<u64> = SlotMap::new();
+    let ann = players.insert(30);
+    let bob = players.insert(45);
+    let eve = players.insert(12);
+    assert!(players.len() == 3);
+    assert!(players.get(bob) == Some(&45));
+
+    if let Some(score) = players.get_mut(ann) {
+        *score = score.saturating_add(5);
+    }
+    assert!(players.get(ann) == Some(&35));
+
+    // Bob leaves, and his key stays dead, also when someone takes his slot.
+    assert!(players.remove(bob) == Some(45));
+    assert!(players.get(bob) == None);
+    let dan = players.insert(50);
+    assert!(players.get(bob) == None);
+    assert!(players.get(dan) == Some(&50));
+    assert!(bob.as_ffi() != dan.as_ffi());
+
+    let mut total: u64 = 0;
+    for (_, score) in players.iter() {
+        total = total.saturating_add(*score);
+    }
+    assert!(total == 97);
+    println!("{} players, {} points", players.len(), total);
+
+    let gone = in_and_out(&mut players, 7);
+    assert!(!players.contains_key(gone));
+    assert!(players.contains_key(eve));
+    println!("a removed key finds nothing: {}", !players.contains_key(gone));
+}

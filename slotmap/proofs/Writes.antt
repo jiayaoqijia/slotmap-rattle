@@ -1,0 +1,141 @@
+-- Copyright 2026 The slotmap-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What a write to one slot, or a slot added at the end, does to what each key finds.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same
+from Rattle.slotmap.crate.proofs.Cells use
+    at_before_end, at_end, at_past_end, bool_cases, eqb_false, eqb_refl, eqb_true, resolve_at, resolve_here,
+    resolve_other, resolve_out, some_none, true_false
+from Rattle.slotmap.specs use Ages, Cells, Dead, Key, Sets, Unborn, resolve, same_key
+from native.Bool use eqb
+from native.List use get_elem?, length, length-append, length-set, set
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub and_second : (a b : Bool) → (a && b) ≡ false → a ≡ true → b ≡ false
+and_second true b e _ = e
+and_second false b e t = absurd (true_false (sym t))
+
+pub at_none : {A : Type 0} (l : List A) (j : ℕ) → length l ≤ j → get_elem? l j ≡ none
+at_none [] _ _ = refl
+at_none (_ ∷ _) zero le = absurd (omega only (le))
+at_none (_ ∷ l) (suc j) le = at_none l j (omega only (le))
+
+mod _ {V : Type 0} where
+  -- What a key of this version finds in a cell.
+  abbrev pub View : ℕ × Option V → ℕ → Option V
+  View c k = cond (eqb c.0 k) c.1 none
+
+  -- A key of this version had its value and lost it.
+  abbrev pub DeadCell : ℕ × Option V → ℕ → Type 0
+  DeadCell c k = (k < c.0) ⊎ ((c.0 ≡ k) × (c.1 ≡ none))
+
+  pub dead_at : (map : Cells V) (key : Key) (c : ℕ × Option V) → get_elem? map key.0 ≡ some c → Dead map key
+      → DeadCell c key.1
+  dead_at map key c e d =
+      subst (λ o. elim o [ | some cell ↦ (key.1 < cell.0) ⊎ ((cell.0 ≡ key.1) × (cell.1 ≡ none)) | none ↦ ⊥ ]) e d
+
+  pub dead_mk : (map : Cells V) (key : Key) (c : ℕ × Option V) → get_elem? map key.0 ≡ some c → DeadCell c key.1
+      → Dead map key
+  dead_mk map key c e d =
+      subst (λ o. elim o [ | some cell ↦ (key.1 < cell.0) ⊎ ((cell.0 ≡ key.1) × (cell.1 ≡ none)) | none ↦ ⊥ ]) (sym e) d
+
+  pub dead_same : (old new : Cells V) (key : Key) → get_elem? new key.0 ≡ get_elem? old key.0 → Dead old key
+      → Dead new key
+  dead_same old new key e d =
+      subst (λ o. elim o [ | some cell ↦ (key.1 < cell.0) ⊎ ((cell.0 ≡ key.1) × (cell.1 ≡ none)) | none ↦ ⊥ ]) (sym e) d
+
+  pub unborn_none : (map : Cells V) (key : Key) → get_elem? map key.0 ≡ none → Unborn map key
+  unborn_none map key e = subst (λ o. elim o [ | some cell ↦ cell.0 < key.1 | none ↦ Unit {0} ]) (sym e) tt
+
+  pub unborn_at : (map : Cells V) (key : Key) (c : ℕ × Option V) → get_elem? map key.0 ≡ some c → c.0 < key.1
+      → Unborn map key
+  unborn_at map key c e lt = subst (λ o. elim o [ | some cell ↦ cell.0 < key.1 | none ↦ Unit {0} ]) (sym e) lt
+
+  -- A write to the key's own slot.
+  pub sets_at : (map : Cells V) (i : ℕ) (old new : ℕ × Option V) (key : Key) → key.0 ≡ i
+      → get_elem? map i ≡ some old
+      → ((k : ℕ) → eqb k key.1 ≡ false → View new k ≡ View old k)
+      → ((k : ℕ) → DeadCell old k → DeadCell new k)
+      → Sets key (View new key.1) map (set map i new)
+  sets_at map i old new key at found same ages =
+      let below : i < length map = at_bound map i found in
+      record {
+        here = resolve_here map i new key at below;
+        others = λ other differs.
+            elim (bool_cases (eqb other.0 i)) [
+              | inl t ↦
+                  let there : other.0 ≡ i = eqb_true other.0 i t in
+                  let first : eqb other.0 key.0 ≡ true = subst (λ j. eqb other.0 j ≡ true) (sym at) t in
+                  let second : eqb other.1 key.1 ≡ false = and_second (eqb other.0 key.0) (eqb other.1 key.1) differs first in
+                  resolve_here map i new other there below
+                  ∙ same other.1 second
+                  ∙ sym (resolve_at map other old (subst (λ j. get_elem? map j ≡ some old) (sym there) found))
+              | inr f ↦ resolve_other map i new other (eqb_false other.0 i f)
+            ];
+        ages = record {
+          dead = λ k d.
+              elim (bool_cases (eqb k.0 i)) [
+                | inl t ↦
+                    let there : k.0 ≡ i = eqb_true k.0 i t in
+                    dead_mk (set map i new) k new
+                      (subst (λ j. get_elem? (set map i new) j ≡ some new) (sym there) (at_set_same map i new below))
+                      (ages k.1 (dead_at map k old (subst (λ j. get_elem? map j ≡ some old) (sym there) found) d))
+                | inr f ↦ dead_same map (set map i new) k (at_set_other map i k.0 new (eqb_false k.0 i f)) d
+              ];
+          longer = omega only (length-set map i new);
+        };
+      }
+
+  -- A slot added at the end, for the key of that slot.
+  pub sets_end : (map : Cells V) (v : ℕ) (x : Option V) (key : Key) → key.0 ≡ length map → key.1 ≡ v
+      → Sets key x map (map ++ [ (v, x) ])
+  sets_end map v x key at version =
+      record {
+        here =
+            resolve_at (map ++ [ (v, x) ]) key (v, x)
+              (subst (λ j. get_elem? (map ++ [ (v, x) ]) j ≡ some (v, x)) (sym at) (at_end {V = V} map (v, x)))
+            ∙ ap (λ b. cond b x none) (subst (λ k. eqb v k ≡ true) (sym version) (eqb_refl v));
+        others = λ other differs.
+            let cases : (other.0 < length map) ⊎ ((other.0 ≡ length map) ⊎ (suc (length map) ≤ other.0)) = omega in
+            elim cases [
+              | inl lt ↦
+                  ap (λ o. elim o [ | some c ↦ cond (eqb c.0 other.1) c.1 none | none ↦ none ])
+                    (at_before_end {V = V} map (v, x) other.0 lt)
+              | inr rest ↦ elim rest [
+                  | inl there ↦
+                      let first : eqb other.0 key.0 ≡ true =
+                          subst (λ j. eqb other.0 j ≡ true) (there ∙ sym at) (eqb_refl other.0) in
+                      let second : eqb other.1 key.1 ≡ false =
+                          and_second (eqb other.0 key.0) (eqb other.1 key.1) differs first in
+                      let off : eqb v other.1 ≡ false =
+                          elim (bool_cases (eqb v other.1)) [
+                            | inl t ↦ absurd (eqb_false other.1 key.1 second (sym (eqb_true v other.1 t) ∙ sym version))
+                            | inr f ↦ f
+                          ] in
+                      resolve_at (map ++ [ (v, x) ]) other (v, x)
+                        (subst (λ j. get_elem? (map ++ [ (v, x) ]) j ≡ some (v, x)) (sym there) (at_end {V = V} map (v, x)))
+                      ∙ ap (λ b. cond b x none) off
+                      ∙ sym (resolve_out map other (at_none map other.0 (omega only (there))))
+                  | inr past ↦
+                      resolve_out (map ++ [ (v, x) ]) other (at_past_end {V = V} map (v, x) other.0 past)
+                      ∙ sym (resolve_out map other (at_none map other.0 (omega only (past))))
+                ]
+            ];
+        ages = record {
+          dead = λ k d.
+              let cases : (k.0 < length map) ⊎ (length map ≤ k.0) = omega in
+              elim cases [
+                | inl lt ↦ dead_same map (map ++ [ (v, x) ]) k (at_before_end {V = V} map (v, x) k.0 lt) d
+                | inr ge ↦
+                    absurd (subst (λ o. elim o [ | some cell ↦ (k.1 < cell.0) ⊎ ((cell.0 ≡ k.1) × (cell.1 ≡ none)) | none ↦ ⊥ ])
+                      (at_none map k.0 ge) d)
+              ];
+          longer = omega only (length-append map [ (v, x) ]);
+        };
+      }

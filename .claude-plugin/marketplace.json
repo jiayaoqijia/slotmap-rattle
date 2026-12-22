@@ -1,0 +1,15 @@
+{
+  "name": "slotmap-rattle",
+  "owner": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "description": "Use slotmap-rattle, a proved `SlotMap<V>` for Rattle: a value gets a key with a version, a key finds its value until it is removed, and a removed key never finds a value again.",
+  "plugins": [
+    {
+      "name": "slotmap-rattle",
+      "source": "./",
+      "description": "Use slotmap-rattle, a proved `SlotMap<V>` for Rattle: a value gets a key with a version, a key finds its value until it is removed, and a removed key never finds a value again."
+    }
+  ]
+}

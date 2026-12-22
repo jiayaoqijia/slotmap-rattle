@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="slotmap-rattle: a row of slots, each with a version mark, a key that points at one, and a check mark">
+  <rect width="128" height="128" rx="28" fill="#1d1b33"/>
+  <g fill="#b39bff">
+    <rect x="16" y="30" width="20" height="20" rx="4"/>
+    <rect x="62" y="30" width="20" height="20" rx="4"/>
+  </g>
+  <g fill="none" stroke="#6c5fa8" stroke-width="3">
+    <rect x="40.5" y="31.5" width="17" height="17" rx="3"/>
+    <rect x="86.5" y="31.5" width="17" height="17" rx="3"/>
+  </g>
+  <g fill="#e6dcff">
+    <circle cx="26" cy="58" r="3"/>
+    <circle cx="49" cy="58" r="3"/>
+    <circle cx="72" cy="58" r="3"/>
+    <circle cx="95" cy="58" r="3"/>
+  </g>
+  <path d="M72 66 L72 74" stroke="#e6dcff" stroke-width="3" stroke-linecap="round"/>
+  <path d="M40 92 L56 108 L90 76" fill="none" stroke="#5fe3a1" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

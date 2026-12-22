@@ -1,0 +1,96 @@
+-- Copyright 2026 The slab-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Basics
+pub mod Closures
+pub mod Disjoint
+pub mod Iterating
+pub mod Iterators
+pub mod Lending
+pub mod Moves
+pub mod Shrinking
+pub mod Threads
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+pub from Rattle.slab.crate.proofs.Basics use
+    impl-Slab-T-contains-returns,
+    impl-Slab-T-get-returns,
+    impl-Slab-T-get_mut-invariant_of-self,
+    impl-Slab-T-get_mut-returns,
+    impl-Slab-T-insert-in_bounds-value,
+    impl-Slab-T-insert-invariant_of-self,
+    impl-Slab-T-insert-returns-clause-after,
+    impl-Slab-T-insert-returns-clause-is_there,
+    impl-Slab-T-insert-returns-clause-was_vacant,
+    impl-Slab-T-insert-unreachable!abort-allowed,
+    impl-Slab-T-is_empty-returns,
+    impl-Slab-T-len-returns,
+    impl-Slab-T-try_remove-in_bounds-value,
+    impl-Slab-T-try_remove-invariant_of-self,
+    impl-Slab-T-try_remove-overflow_sub-len,
+    impl-Slab-T-try_remove-returns,
+    impl-Slab-T-try_remove-returns-clause-after,
+    impl-Slab-T-try_remove-unreachable!abort-allowed,
+    impl-Slab-T-vacant_key-returns
+pub from Rattle.slab.crate.proofs.Closures use
+    impl-Slab-T-compact-invariant_of-self,
+    impl-Slab-T-compact-returns-clause-vacant,
+    impl-Slab-T-retain-loop-key-init,
+    impl-Slab-T-retain-loop-key-preserved,
+    impl-Slab-T-retain-overflow_add-key,
+    impl-Slab-T-retain-returns,
+    threads-pack-in_bounds-value,
+    threads-pack-moves-init,
+    threads-pack-moves-preserved,
+    threads-pack-moves-smaller,
+    threads-pack-overflow_add-full,
+    threads-pack-overflow_add-full-in-Vacant,
+    threads-pack-rebuild-requires,
+    threads-pack-returns-clause-count,
+    threads-pack-returns-clause-threads,
+    threads-pack-returns-clause-values,
+    threads-pack-returns-then-not-rekey-clause-count,
+    threads-pack-returns-then-not-rekey-clause-threads,
+    threads-pack-returns-then-not-rekey-clause-values,
+    threads-pack-skips-init,
+    threads-pack-skips-preserved,
+    threads-pack-skips-smaller,
+    threads-pack-unreachable!abort-allowed,
+    threads-pack-unreachable!abort-ends,
+    threads-pack-unreachable!abort-in-None-allowed,
+    threads-pack-unreachable!abort-in-None-ends
+pub from Rattle.slab.crate.proofs.Disjoint use
+    disjoint-all_apart-before-preserved,
+    disjoint-all_apart-returns-clause-apart,
+    disjoint-first_missing-all-preserved,
+    disjoint-first_missing-returns-in-Vacant,
+    disjoint-impl-Slab-T-get2_mut-returns,
+    disjoint-impl-Slab-T-get_disjoint_mut-invariant_of-self,
+    disjoint-impl-Slab-T-get_disjoint_mut-map-requires,
+    disjoint-impl-Slab-T-get_disjoint_mut-returns,
+    disjoint-impl-Slab-T-get_disjoint_mut-unreachable!abort-allowed,
+    vacant-impl-VacantEntry-a-T-insert-returns-clause-after,
+    vacant-impl-VacantEntry-a-T-insert-unreachable!abort-allowed
+pub from Rattle.slab.crate.proofs.Iterators use
+    iter-impl-DoubleEndedIterator-for-IntoIter-T-next_back-invariant_of-self,
+    iter-impl-DoubleEndedIterator-for-IntoIter-T-next_back-overflow_sub-left,
+    iter-impl-DoubleEndedIterator-for-IntoIter-T-next_back-returns-in-Occupied,
+    iter-impl-DoubleEndedIterator-for-IntoIter-T-next_back-skips-preserved,
+    iter-impl-DoubleEndedIterator-for-Iter-a-T-next_back-invariant_of-self,
+    iter-impl-DoubleEndedIterator-for-Iter-a-T-next_back-overflow_sub-left,
+    iter-impl-DoubleEndedIterator-for-Iter-a-T-next_back-returns-in-Occupied,
+    iter-impl-DoubleEndedIterator-for-Iter-a-T-next_back-skips-preserved,
+    iter-impl-IntoIterator-for-Slab-T-into_iter-invariant_of-result,
+    iter-impl-Slab-T-iter-invariant_of-result
+pub from Rattle.slab.crate.proofs.Shrinking use
+    impl-Slab-T-shrink_to_fit-invariant_of-self,
+    impl-Slab-T-shrink_to_fit-returns,
+    threads-rebuild-loop-left-init,
+    threads-rebuild-loop-left-preserved,
+    threads-rebuild-overflow_sub-left,
+    threads-rebuild-returns-clause-threads,
+    threads-trim-loop-entries-preserved,
+    threads-trim-returns-in-Occupied

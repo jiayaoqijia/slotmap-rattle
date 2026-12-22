@@ -1,0 +1,132 @@
+// Copyright 2026 The slotmap-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The keys and their values, in the order of the slots.
+
+ghost { from native.List use drop };
+
+use crate::{DefaultKey, SlotMap};
+use std::marker::Model;
+
+/// The first slot from `start` on that has a value, with its key, and the slot after it.
+fn next_pair<'a, V>(map: &'a SlotMap<V>, start: usize) -> (usize, Option<(DefaultKey, &'a V)>)
+    ensures {
+        specs.iter.YieldsFirstBy specs.seen (specs.pairs_from start (drop start map.now)) result.1
+          (specs.pairs_from result.0 (drop result.0 map.now))
+    }
+{
+    let mut at = start;
+    'skip: while at < map.versions.len() {
+        if let Some(Some(value)) = map.slab.get(at) {
+            let key = DefaultKey { idx: at as u32, version: map.versions[at] };
+            return (at + 1, Some((key, value)));
+        }
+        at += 1;
+    }
+    (at, None)
+}
+
+/// The pairs. A contract sees those that are left, here and in the iterators below.
+#[derive_where(Drop)]
+pub struct Iter<'a, V> {
+    map: &'a SlotMap<V>,
+    at: usize,
+}
+
+impl<'a, V> Model for Iter<'a, V> {
+    ghost Value = { List (specs.Key × V) };
+    ghost Iter = { λ map at. specs.pairs_from at (drop at map.now) };
+}
+
+impl<'a, V> Iterator for Iter<'a, V> {
+    type Item = (DefaultKey, &'a V);
+
+    ghost next_gives = { specs.iter.Lifted (specs.iter.YieldsFirstBy specs.seen) };
+    ghost remaining = { specs.remaining.from_first specs.seen };
+
+    #[inline]
+    fn next(&mut self) -> Option<(DefaultKey, &'a V)> {
+        let (at, item) = next_pair(self.map, self.at);
+        self.at = at;
+        item
+    }
+}
+
+/// The keys.
+#[derive_where(Drop)]
+pub struct Keys<'a, V> {
+    map: &'a SlotMap<V>,
+    at: usize,
+}
+
+impl<'a, V> Model for Keys<'a, V> {
+    ghost Value = { List specs.Key };
+    ghost Keys = { λ map at. specs.keys (specs.pairs_from at (drop at map.now)) };
+}
+
+impl<'a, V> Iterator for Keys<'a, V> {
+    type Item = DefaultKey;
+
+    ghost next_gives = { specs.iter.Lifted specs.iter.YieldsFirst };
+    ghost remaining = { specs.remaining.from_first λ it. it };
+
+    #[inline]
+    fn next(&mut self) -> Option<DefaultKey> {
+        let (at, item) = next_pair(self.map, self.at);
+        self.at = at;
+        match item {
+            Some(pair) => Some(pair.0),
+            None => None,
+        }
+    }
+}
+
+/// The values.
+#[derive_where(Drop)]
+pub struct Values<'a, V> {
+    map: &'a SlotMap<V>,
+    at: usize,
+}
+
+impl<'a, V> Model for Values<'a, V> {
+    ghost Value = { List V };
+    ghost Values = { λ map at. specs.values (specs.pairs_from at (drop at map.now)) };
+}
+
+impl<'a, V> Iterator for Values<'a, V> {
+    type Item = &'a V;
+
+    ghost next_gives = { specs.iter.Lifted specs.iter.YieldsFirstRef };
+    ghost remaining = { specs.remaining.from_first λ it. it.now };
+
+    #[inline]
+    fn next(&mut self) -> Option<&'a V> {
+        let (at, item) = next_pair(self.map, self.at);
+        self.at = at;
+        match item {
+            Some(pair) => Some(pair.1),
+            None => None,
+        }
+    }
+}
+
+impl<V> SlotMap<V> {
+    /// The keys and their values, in the order of the slots.
+    pub fn iter(&self) -> Iter<'_, V>
+        ensures { result ≡ specs.pairs self.now }
+    {
+        Iter { map: self, at: 0 }
+    }
+
+    pub fn keys(&self) -> Keys<'_, V>
+        ensures { result ≡ specs.keys (specs.pairs self.now) }
+    {
+        Keys { map: self, at: 0 }
+    }
+
+    pub fn values(&self) -> Values<'_, V>
+        ensures { result ≡ specs.values (specs.pairs self.now) }
+    {
+        Values { map: self, at: 0 }
+    }
+}

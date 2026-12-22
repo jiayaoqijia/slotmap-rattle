@@ -1,0 +1,15 @@
+-- Copyright 2026 The slotmap-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Basics
+pub mod Cells
+pub mod Iterating
+pub mod Writes
+pub mod Lending
+pub mod Inserting
+pub mod Removing
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic

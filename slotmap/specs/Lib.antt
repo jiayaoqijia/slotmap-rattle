@@ -1,0 +1,106 @@
+-- Copyright 2026 The slotmap-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What a slot map holds, and what each function does to it.
+--
+-- A contract sees a slot map as one cell for each slot: the slot's version, and its value if it has one. A key is the
+-- number of a slot and a version. It finds the value only if the slot has one and the versions are equal.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from RattleOwnership.References use RefValue
+from native.Bool use eqb
+from native.List use drop, get_elem?, length
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+pub use Rattle.core.specs.Traits.Iterator as iter
+pub use Rattle.core.specs.Traits.Iterator.Remaining as remaining
+
+-- A key: the number of its slot, and its version.
+abbrev pub Key : Type 0
+Key = ℕ × ℕ
+
+-- Whether two keys are the same.
+abbrev pub same_key : Key → Key → Bool
+same_key a b = eqb a.0 b.0 && eqb a.1 b.1
+
+abbrev pub Cells : Type 0 → Type 0
+Cells V = List (ℕ × Option V)
+
+mod _ {V : Type 0} where
+
+  abbrev pub is_some : Option V → Bool
+  is_some (some _) = true
+  is_some none = false
+
+  abbrev pub flat : Option (Option V) → Option V
+  flat (some it) = it
+  flat none = none
+
+  -- The cells, from the versions and the slots of the slab inside. A slot of the slab that has `none` is one that no
+  -- key will use again.
+  abbrev pub cells : List ℕ → List (Option (Option V)) → Cells V
+  cells (version ∷ versions) (slot ∷ slots) = (version, flat slot) ∷ cells versions slots
+  cells _ _ = []
+
+  -- The value that the key finds, if any.
+  abbrev pub resolve : Cells V → Key → Option V
+  resolve map key =
+      elim (get_elem? map key.0) [
+        | some cell ↦ cond (eqb cell.0 key.1) cell.1 none
+        | none ↦ none
+      ]
+
+  -- The key had its value and lost it: its slot has a later version, or the same one and no value.
+  abbrev pub Dead : Cells V → Key → Type 0
+  Dead map key =
+      elim (get_elem? map key.0) [
+        | some cell ↦ (key.1 < cell.0) ⊎ ((cell.0 ≡ key.1) × (cell.1 ≡ none))
+        | none ↦ ⊥
+      ]
+
+  -- No call gave the key yet: its slot isn't there, or has an earlier version.
+  abbrev pub Unborn : Cells V → Key → Type 0
+  Unborn map key =
+      elim (get_elem? map key.0) [
+        | some cell ↦ cell.0 < key.1
+        | none ↦ Unit {0}
+      ]
+
+  -- A key that is dead stays dead, and a slot stays.
+  pub record Ages (old new : Cells V) : Type 0 where
+    pub dead : (key : Key) → Dead old key → Dead new key
+    pub longer : length old ≤ length new
+
+  -- The key now finds this value, or nothing, and every other key finds what it found.
+  pub record Sets (key : Key) (value : Option V) (old new : Cells V) : Type 0 where
+    pub here : resolve new key ≡ value
+    pub others : (other : Key) → same_key other key ≡ false → resolve new other ≡ resolve old other
+    pub ages : Ages old new
+
+  -- The pairs of the slots from `at` on, each with its key.
+  abbrev pub pairs_from : (at : ℕ) → Cells V → List (Key × V)
+  pairs_from _ [] = []
+  pairs_from at ((version, some value) ∷ rest) = ((at, version), value) ∷ pairs_from (suc at) rest
+  pairs_from at ((_, none) ∷ rest) = pairs_from (suc at) rest
+
+  abbrev pub pairs : Cells V → List (Key × V)
+  pairs map = pairs_from 0 map
+
+  abbrev pub keys : List (Key × V) → List Key
+  keys [] = []
+  keys (pair ∷ rest) = pair.0 ∷ keys rest
+
+  abbrev pub values : List (Key × V) → List V
+  values [] = []
+  values (pair ∷ rest) = pair.1 ∷ values rest
+
+  abbrev pub count : Cells V → ℕ
+  count map = length (pairs map)
+
+  -- A pair that `iter` gives.
+  abbrev pub seen : Key × RefValue V → Key × V
+  seen pair = (pair.0, pair.1.now)

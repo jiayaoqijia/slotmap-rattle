@@ -1,0 +1,953 @@
+-- Copyright 2026 The slotmap-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Reading a slot map: what `contains_key`, `get` and `capacity` give.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Basics {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+use Rattle.slotmap.crate.needs {𝓁} as needs
+from Rattle.slab.contracts use Slab-read-Hidden
+from Rattle.slab.specs use Slab, changed, flat as slab_flat, get as slab_get, has as slab_has, removed
+from Rattle.slotmap.crate.proofs.Cells use
+    eqb_ne, eqb_refl, length_cells, resolve_past, resolve_slot, resolve_version, some_inj, some_none
+from Rattle.slotmap.specs use Key, cells, flat, is_some, resolve
+from RattleOwnership.References use MutValue, RefValue
+from Rattle.slotmap.crate.proofs.Inserting use Step, shape, step_after, step_below, step_counted, step_fits, step_fresh
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
+from Rattle.slotmap.crate.proofs.Cells use count_live, live_le, slab_flat_none
+from Rattle.slotmap.specs use Dead, Sets, Unborn, count
+from Rattle.slotmap.crate.proofs.Removing use Live, Removal, live_count, live_key, live_resolve
+from Rattle.slotmap.crate.proofs.Lending use Fits, Lent, SeenNew, SeenOld, fits_set, lend_slot
+from Rattle.slotmap.crate.proofs.Cells use live, live_some, slab_flat_some
+from native.Bool use eqb
+from native.List use get_elem?, length, set
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- What the slab's `get` says.
+abbrev pub Reads : {T : Type 0} → Slab T → ℕ → Option (RefValue T) → Type 0
+Reads slab at result = elim result [ some value ↦ slab_get slab at ≡ some value.now | none ↦ slab_get slab at ≡ none ]
+
+pub impl-SlotMap-V-contains_key-returns-then-deref-version
+    : ⦃the-Slab-read : Slab-read-Hidden {𝓁}⦄ → needs.impl-SlotMap-V-contains_key-returns-then-deref-version-goal
+impl-SlotMap-V-contains_key-returns-then-deref-version g known =
+    let fits = known.invariant_of-self.fits in
+    let vs = known.fields_of-self.versions in
+    let slab = known.fields_of-self.slab in
+    let key : Key = (known.fields_of-key.idx, known.fields_of-key.version) in
+    let nothing : resolve (cells vs slab.slots) key ≡ none =
+        elim known.after-if-idx-len-2.branch [
+          | inl way ↦
+              resolve_past vs slab.slots key
+                (subst (λ n. n ≤ key.0) known.len.ensures.value
+                  (subst (λ i. known.len.result ≤ i) known.idx.is way.if-idx-len.is))
+          | inr way ↦
+              let version : get_elem? vs key.0 ≡ some way.element-value.value =
+                  subst (λ i. get_elem? vs i ≡ some way.element-value.value) known.idx.is
+                    (subst (λ l. get_elem? l known.idx.result ≡ some way.element-value.value) way.deref.ensures.value
+                      way.element-value.is) in
+              resolve_version vs slab fits.0 key way.element-value.value version
+                (eqb_ne way.element-value.value key.1 way.if-deref-version.is)
+        ] in
+    subst (λ k. false ≡ is_some (resolve known.args.self.now k)) (sym known.fields_of-key.is)
+      (sym (ap (λ m. is_some (resolve m key)) known.fields_of-self.is ∙ ap is_some nothing))
+
+pub impl-SlotMap-V-contains_key-returns
+    : ⦃the-Slab-read : Slab-read-Hidden {𝓁}⦄ → needs.impl-SlotMap-V-contains_key-returns-goal
+impl-SlotMap-V-contains_key-returns g known =
+    let fits = known.invariant_of-self.fits in
+    let vs = known.fields_of-self.versions in
+    let slab = known.fields_of-self.slab in
+    let key : Key = (known.fields_of-key.idx, known.fields_of-key.version) in
+    let version : get_elem? vs key.0 ≡ some known.element-value.value =
+        subst (λ i. get_elem? vs i ≡ some known.element-value.value) known.idx.is
+          (subst (λ l. get_elem? l known.idx.result ≡ some known.element-value.value) known.deref.ensures.value
+            known.element-value.is) in
+    let equal : eqb known.element-value.value key.1 ≡ true =
+        subst (λ v. eqb known.element-value.value v ≡ true) known.if-deref-version.is
+          (eqb_refl known.element-value.value) in
+    let found : resolve known.args.self.now key ≡ flat (slab_get slab key.0) =
+        ap (λ m. resolve m key) known.fields_of-self.is ∙ resolve_slot vs slab fits.0 key known.element-value.value version equal in
+    let read : (o : Option (RefValue (Option g.V.Value))) → known.get.result ≡ o → Reads slab key.0 o =
+        λ o is. subst (Reads slab key.0) is (subst (λ i. Reads slab i known.get.result) known.idx.is known.get.ensures.value) in
+    subst (λ k. known.after-match-get.value ≡ is_some (resolve known.args.self.now k)) (sym known.fields_of-key.is)
+    (elim known.after-match-get.branch [
+      | inl way ↦
+          way.value-is
+          ∙ sym (ap is_some (found ∙ ap flat (read (some way.in-Some.field-0) way.in-Some.is ∙ ap some way.in-Some-get.is)))
+      | inr way ↦
+          way.value-is
+          ∙ sym (ap is_some (found ∙ elim way.not-in-Some.branch [
+              | inl none_way ↦ ap flat (read none none_way.in-None.is)
+              | inr some_way ↦ ap flat (read (some some_way.in-Some.field-0) some_way.in-Some.is ∙ ap some some_way.in-None-get.is)
+            ]))
+    ])
+
+-- What a returned reference shows.
+abbrev pub Seen : {T : Type 0} → Option (RefValue T) → Option T
+Seen result = elim result [ some value ↦ some value.now | none ↦ none ]
+
+pub impl-SlotMap-V-get-returns-then-deref-version
+    : ⦃the-Slab-read : Slab-read-Hidden {𝓁}⦄ → needs.impl-SlotMap-V-get-returns-then-deref-version-goal
+impl-SlotMap-V-get-returns-then-deref-version g known =
+    let fits = known.invariant_of-self.fits in
+    let vs = known.fields_of-self.versions in
+    let slab = known.fields_of-self.slab in
+    let key : Key = (known.fields_of-key.idx, known.fields_of-key.version) in
+    let nothing : resolve (cells vs slab.slots) key ≡ none =
+        elim known.after-if-idx-len-2.branch [
+          | inl way ↦
+              resolve_past vs slab.slots key
+                (subst (λ n. n ≤ key.0) known.len.ensures.value
+                  (subst (λ i. known.len.result ≤ i) known.idx.is way.if-idx-len.is))
+          | inr way ↦
+              let version : get_elem? vs key.0 ≡ some way.element-value.value =
+                  subst (λ i. get_elem? vs i ≡ some way.element-value.value) known.idx.is
+                    (subst (λ l. get_elem? l known.idx.result ≡ some way.element-value.value) way.deref.ensures.value
+                      way.element-value.is) in
+              resolve_version vs slab fits.0 key way.element-value.value version
+                (eqb_ne way.element-value.value key.1 way.if-deref-version.is)
+        ] in
+    subst (λ k. none ≡ resolve known.args.self.now k) (sym known.fields_of-key.is)
+      (sym (ap (λ m. resolve m key) known.fields_of-self.is ∙ nothing))
+
+pub impl-SlotMap-V-get-returns
+    : ⦃the-Slab-read : Slab-read-Hidden {𝓁}⦄ → needs.impl-SlotMap-V-get-returns-goal
+impl-SlotMap-V-get-returns g known =
+    let fits = known.invariant_of-self.fits in
+    let vs = known.fields_of-self.versions in
+    let slab = known.fields_of-self.slab in
+    let key : Key = (known.fields_of-key.idx, known.fields_of-key.version) in
+    let version : get_elem? vs key.0 ≡ some known.element-value.value =
+        subst (λ i. get_elem? vs i ≡ some known.element-value.value) known.idx.is
+          (subst (λ l. get_elem? l known.idx.result ≡ some known.element-value.value) known.deref.ensures.value
+            known.element-value.is) in
+    let equal : eqb known.element-value.value key.1 ≡ true =
+        subst (λ v. eqb known.element-value.value v ≡ true) known.if-deref-version.is
+          (eqb_refl known.element-value.value) in
+    let found : resolve known.args.self.now key ≡ flat (slab_get slab key.0) =
+        ap (λ m. resolve m key) known.fields_of-self.is ∙ resolve_slot vs slab fits.0 key known.element-value.value version equal in
+    let read : (o : Option (RefValue (Option g.V.Value))) → known.get.result ≡ o → Reads slab key.0 o =
+        λ o is. subst (Reads slab key.0) is (subst (λ i. Reads slab i known.get.result) known.idx.is known.get.ensures.value) in
+    subst (λ k. Seen known.match-get.value ≡ resolve known.args.self.now k) (sym known.fields_of-key.is)
+    (elim known.match-get.branch [
+      | inl way ↦
+          ap Seen way.value-is
+          ∙ sym way.as_ref.ensures.value
+          ∙ sym (found ∙ ap flat (read (some way.in-Some.field-0) way.in-Some.is))
+      | inr way ↦
+          ap Seen way.value-is ∙ sym (found ∙ ap flat (read none way.in-None.is))
+    ])
+
+-- What the slab's `get_mut` says.
+abbrev pub Lends : {T : Type 0} → Slab T → Slab T → ℕ → Option (MutValue T) → Type 0
+Lends slab new at r =
+    elim r [
+      | some value ↦ (slab_get slab at ≡ some value.old) × (new ≡ changed slab at value.new)
+      | none ↦ (slab_get slab at ≡ none) × (new ≡ slab)
+    ]
+
+pub same_live : {V : Type 0} (v : ℕ) (r : Option (MutValue V))
+    → live ((v, SeenNew r) ∷ []) ≡ live ((v, SeenOld r) ∷ [])
+same_live v (some m) = live_some v m.new ∙ sym (live_some v m.old)
+same_live v none = refl
+
+pub impl-SlotMap-V-get_mut-returns-then-deref-version
+    : ⦃the-Slab-read : Slab-read-Hidden {𝓁}⦄ → needs.impl-SlotMap-V-get_mut-returns-then-deref-version-goal
+impl-SlotMap-V-get_mut-returns-then-deref-version g known =
+    let fits = known.invariant_of-self.fits in
+    let vs = known.fields_of-self.versions in
+    let slab = known.fields_of-self.slab in
+    let key : Key = (known.fields_of-key.idx, known.fields_of-key.version) in
+    let nothing : resolve (cells vs slab.slots) key ≡ none =
+        elim known.after-if-idx-len-2.branch [
+          | inl way ↦
+              resolve_past vs slab.slots key
+                (subst (λ n. n ≤ key.0) known.len.ensures.value
+                  (subst (λ i. known.len.result ≤ i) known.idx.is way.if-idx-len.is))
+          | inr way ↦
+              let version : get_elem? vs key.0 ≡ some way.element-value.value =
+                  subst (λ i. get_elem? vs i ≡ some way.element-value.value) known.idx.is
+                    (subst (λ l. get_elem? l known.idx.result ≡ some way.element-value.value) way.deref.ensures.value
+                      way.element-value.is) in
+              resolve_version vs slab fits.0 key way.element-value.value version
+                (eqb_ne way.element-value.value key.1 way.if-deref-version.is)
+        ] in
+    subst (λ k. Lent known.args.self.old known.args.self.new k none) (sym known.fields_of-key.is)
+      (ap (λ m. resolve m key) known.fields_of-self.is ∙ nothing, known.end-self)
+
+pub impl-SlotMap-V-get_mut-returns
+    : ⦃the-Slab-read : Slab-read-Hidden {𝓁}⦄ → needs.impl-SlotMap-V-get_mut-returns-goal
+impl-SlotMap-V-get_mut-returns g known =
+    let fits = known.invariant_of-self.fits in
+    let vs = known.fields_of-self.versions in
+    let slab = known.fields_of-self.slab in
+    let new = known.borrow-get_mut.new in
+    let key : Key = (known.fields_of-key.idx, known.fields_of-key.version) in
+    let ev : get_elem? vs key.0 ≡ some known.element-value.value =
+        subst (λ i. get_elem? vs i ≡ some known.element-value.value) known.idx.is
+          (subst (λ l. get_elem? l known.idx.result ≡ some known.element-value.value) known.deref.ensures.value
+            known.element-value.is) in
+    let lent : (r : Option (MutValue (Option g.V.Value))) → known.get_mut.result ≡ r → Lends slab new key.0 r =
+        λ r is. subst (Lends slab new key.0) is
+          (subst (λ i. Lends slab new i known.get_mut.result) known.idx.is known.get_mut.ensures.value) in
+    let place : (r : Option (MutValue g.V.Value)) → Lent (cells vs slab.slots) (cells vs new.slots) key r
+        → Lent known.args.self.old known.args.self.new known.args.key r =
+        λ r p. subst (λ k. Lent known.args.self.old known.args.self.new k r) (sym known.fields_of-key.is)
+          (subst (λ m. Lent m known.args.self.new key r) (sym known.fields_of-self.is)
+            (subst (λ m. Lent (cells vs slab.slots) m key r) (sym known.end-self) p)) in
+    elim known.match-get_mut.branch [
+      | inl way ↦
+          let lends = lent (some way.in-Some.field-0) way.in-Some.is in
+          let es = slab_flat_some {V = g.V.Value} (get_elem? slab.slots key.0) lends.0 in
+          subst (Lent known.args.self.old known.args.self.new known.args.key) (sym way.value-2-is)
+            (place way.as_mut.result
+              (lend_slot vs slab.slots new.slots key known.element-value.value way.in-Some.field-0 ev
+                known.if-deref-version.is es (ap (λ s. s.slots) lends.1) way.as_mut.result
+                way.as_mut.ensures.found way.as_mut.ensures.updates))
+      | inr way ↦
+          let lends = lent none way.in-None.is in
+          let equal : eqb known.element-value.value key.1 ≡ true =
+              subst (λ v. eqb known.element-value.value v ≡ true) known.if-deref-version.is
+                (eqb_refl known.element-value.value) in
+          subst (Lent known.args.self.old known.args.self.new known.args.key) (sym way.value-2-is)
+            (place none
+              ( resolve_slot vs slab fits.0 key known.element-value.value ev equal ∙ ap flat lends.0
+              , ap (λ s. cells vs s.slots) lends.1 ))
+    ]
+
+pub impl-SlotMap-V-get_mut-invariant_of-self
+    : ⦃the-Slab-read : Slab-read-Hidden {𝓁}⦄ → needs.impl-SlotMap-V-get_mut-invariant_of-self-goal
+impl-SlotMap-V-get_mut-invariant_of-self g known =
+    let fits = known.invariant_of-self.fits in
+    let vs = known.fields_of-self.versions in
+    let slab = known.fields_of-self.slab in
+    let new = known.borrow-get_mut.new in
+    let key : Key = (known.fields_of-key.idx, known.fields_of-key.version) in
+    let ev : get_elem? vs key.0 ≡ some known.element-value.value =
+        subst (λ i. get_elem? vs i ≡ some known.element-value.value) known.idx.is
+          (subst (λ l. get_elem? l known.idx.result ≡ some known.element-value.value) known.deref.ensures.value
+            known.element-value.is) in
+    let lent : (r : Option (MutValue (Option g.V.Value))) → known.get_mut.result ≡ r → Lends slab new key.0 r =
+        λ r is. subst (Lends slab new key.0) is
+          (subst (λ i. Lends slab new i known.get_mut.result) known.idx.is known.get_mut.ensures.value) in
+    record {
+      fits = elim known.match-get_mut.branch [
+        | inl way ↦
+            let field = way.in-Some.field-0 in
+            let lends = lent (some field) way.in-Some.is in
+            let es = slab_flat_some {V = g.V.Value} (get_elem? slab.slots key.0) lends.0 in
+            let same : live ((known.element-value.value, field.new) ∷ []) ≡ live ((known.element-value.value, field.old) ∷ []) =
+                ap (λ o. live ((known.element-value.value, o) ∷ [])) way.as_mut.ensures.updates
+                ∙ same_live known.element-value.value way.as_mut.result
+                ∙ sym (ap (λ o. live ((known.element-value.value, o) ∷ [])) way.as_mut.ensures.found) in
+            subst (λ l. Fits vs l known.fields_of-self.count) (sym (ap (λ s. s.slots) lends.1))
+              (fits_set vs slab.slots known.fields_of-self.count key.0 known.element-value.value
+                (some field.old) (some field.new) fits ev es same (λ e. absurd (some_none e)))
+        | inr way ↦
+            let lends = lent none way.in-None.is in
+            subst (λ s. Fits vs s.slots known.fields_of-self.count) (sym lends.1) fits
+      ];
+    }
+
+pub impl-SlotMap-V-insert-invariant_of-self
+    : ⦃the-Slab-read : Slab-read-Hidden {𝓁}⦄ → needs.impl-SlotMap-V-insert-invariant_of-self-goal
+impl-SlotMap-V-insert-invariant_of-self g known =
+    let fits = known.invariant_of-self.fits in
+    let vs = known.fields_of-self.versions in
+    let slab = known.fields_of-self.slab in
+    let ss = slab.slots in
+    let new = known.borrow-insert.new in
+    let idx = known.insert-idx.result in
+    let x = known.args.value in
+    let placed = shape slab new idx (some x) known.insert-idx.ensures.key known.insert-idx.ensures.after
+        known.insert-idx.ensures.is_there in
+    let step : Step vs ss known.if-idx-len.self-versions new.slots known.fields_of-self.count idx known.if-idx-len.version x =
+        record {
+          fits = fits;
+          way = elim known.if-idx-len.branch [
+            | inl way ↦
+                elim placed [
+                  | inl a ↦
+                      inl ( omega only (a.0, fits.0)
+                          , way.self-versions-is ∙ way.push.ensures.value
+                          , a.1
+                          , way.version-is
+                          , elim known.not-then-len-ge4294967294.branch [
+                              | inl low ↦ omega only (low.if-len-ge4294967294.is, known.len.ensures.value)
+                              | inr high ↦
+                                  absurd (high.if-vacant_key-len.is
+                                    (high.vacant_key.ensures.value ∙ sym known.insert-idx.ensures.key ∙ a.0 ∙ sym fits.0
+                                      ∙ sym high.len-then-len-ge4294967294.ensures.value))
+                            ] )
+                  | inr b ↦ absurd (omega only (b.0, fits.0, way.if-idx-len.is, known.len-2.ensures.value))
+                ]
+            | inr way ↦
+                let vacant : (idx < length ss) × (get_elem? ss idx ≡ some none) =
+                    elim placed [
+                      | inl a ↦ absurd (way.if-idx-len.is (omega only (a.0, fits.0, known.len-2.ensures.value)))
+                      | inr b ↦
+                          ( b.0
+                          , elim (slab_flat_none {V = g.V.Value} (get_elem? ss idx) known.insert-idx.ensures.was_vacant) [
+                              | inl out ↦ absurd (some_none (sym (has_some ss idx b.0).1 ∙ out))
+                              | inr it ↦ it
+                            ] )
+                    ] in
+                let ev : get_elem? vs idx ≡ some way.element-value.value =
+                    subst (λ l. get_elem? l idx ≡ some way.element-value.value) way.deref.ensures.value way.element-value.is in
+                inr ( way.element-value.value
+                    , ev
+                    , vacant.1
+                    , way.self-versions-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value
+                        ∙ ap (λ l. set l idx way.next.result) way.deref_mut.ensures.before
+                        ∙ ap (λ k. set vs idx k) way.next.is
+                    , elim placed [ | inl a ↦ absurd (way.if-idx-len.is (omega only (a.0, fits.0, known.len-2.ensures.value))) | inr b ↦ b.1 ]
+                    , way.version-is ∙ way.next.is )
+          ];
+        } in
+    record { fits = step_fits step; }
+
+pub impl-SlotMap-V-insert-returns-clause-fresh
+    : ⦃the-Slab-read : Slab-read-Hidden {𝓁}⦄ → needs.impl-SlotMap-V-insert-returns-clause-fresh-goal
+impl-SlotMap-V-insert-returns-clause-fresh g known =
+    let fits = known.invariant_of-self.fits in
+    let vs = known.fields_of-self.versions in
+    let slab = known.fields_of-self.slab in
+    let ss = slab.slots in
+    let new = known.borrow-insert.new in
+    let idx = known.insert-idx.result in
+    let x = known.args.value in
+    let placed = shape slab new idx (some x) known.insert-idx.ensures.key known.insert-idx.ensures.after
+        known.insert-idx.ensures.is_there in
+    let step : Step vs ss known.if-idx-len.self-versions new.slots known.fields_of-self.count idx known.if-idx-len.version x =
+        record {
+          fits = fits;
+          way = elim known.if-idx-len.branch [
+            | inl way ↦
+                elim placed [
+                  | inl a ↦
+                      inl ( omega only (a.0, fits.0)
+                          , way.self-versions-is ∙ way.push.ensures.value
+                          , a.1
+                          , way.version-is
+                          , elim known.not-then-len-ge4294967294.branch [
+                              | inl low ↦ omega only (low.if-len-ge4294967294.is, known.len.ensures.value)
+                              | inr high ↦
+                                  absurd (high.if-vacant_key-len.is
+                                    (high.vacant_key.ensures.value ∙ sym known.insert-idx.ensures.key ∙ a.0 ∙ sym fits.0
+                                      ∙ sym high.len-then-len-ge4294967294.ensures.value))
+                            ] )
+                  | inr b ↦ absurd (omega only (b.0, fits.0, way.if-idx-len.is, known.len-2.ensures.value))
+                ]
+            | inr way ↦
+                let vacant : (idx < length ss) × (get_elem? ss idx ≡ some none) =
+                    elim placed [
+                      | inl a ↦ absurd (way.if-idx-len.is (omega only (a.0, fits.0, known.len-2.ensures.value)))
+                      | inr b ↦
+                          ( b.0
+                          , elim (slab_flat_none {V = g.V.Value} (get_elem? ss idx) known.insert-idx.ensures.was_vacant) [
+                              | inl out ↦ absurd (some_none (sym (has_some ss idx b.0).1 ∙ out))
+                              | inr it ↦ it
+                            ] )
+                    ] in
+                let ev : get_elem? vs idx ≡ some way.element-value.value =
+                    subst (λ l. get_elem? l idx ≡ some way.element-value.value) way.deref.ensures.value way.element-value.is in
+                inr ( way.element-value.value
+                    , ev
+                    , vacant.1
+                    , way.self-versions-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value
+                        ∙ ap (λ l. set l idx way.next.result) way.deref_mut.ensures.before
+                        ∙ ap (λ k. set vs idx k) way.next.is
+                    , elim placed [ | inl a ↦ absurd (way.if-idx-len.is (omega only (a.0, fits.0, known.len-2.ensures.value))) | inr b ↦ b.1 ]
+                    , way.version-is ∙ way.next.is )
+          ];
+        } in
+    subst (λ m. Unborn m (idx, known.if-idx-len.version)) (sym known.fields_of-self.is) (step_fresh step)
+
+pub impl-SlotMap-V-insert-returns-clause-after
+    : ⦃the-Slab-read : Slab-read-Hidden {𝓁}⦄ → needs.impl-SlotMap-V-insert-returns-clause-after-goal
+impl-SlotMap-V-insert-returns-clause-after g known =
+    let fits = known.invariant_of-self.fits in
+    let vs = known.fields_of-self.versions in
+    let slab = known.fields_of-self.slab in
+    let ss = slab.slots in
+    let new = known.borrow-insert.new in
+    let idx = known.insert-idx.result in
+    let x = known.args.value in
+    let placed = shape slab new idx (some x) known.insert-idx.ensures.key known.insert-idx.ensures.after
+        known.insert-idx.ensures.is_there in
+    let step : Step vs ss known.if-idx-len.self-versions new.slots known.fields_of-self.count idx known.if-idx-len.version x =
+        record {
+          fits = fits;
+          way = elim known.if-idx-len.branch [
+            | inl way ↦
+                elim placed [
+                  | inl a ↦
+                      inl ( omega only (a.0, fits.0)
+                          , way.self-versions-is ∙ way.push.ensures.value
+                          , a.1
+                          , way.version-is
+                          , elim known.not-then-len-ge4294967294.branch [
+                              | inl low ↦ omega only (low.if-len-ge4294967294.is, known.len.ensures.value)
+                              | inr high ↦
+                                  absurd (high.if-vacant_key-len.is
+                                    (high.vacant_key.ensures.value ∙ sym known.insert-idx.ensures.key ∙ a.0 ∙ sym fits.0
+                                      ∙ sym high.len-then-len-ge4294967294.ensures.value))
+                            ] )
+                  | inr b ↦ absurd (omega only (b.0, fits.0, way.if-idx-len.is, known.len-2.ensures.value))
+                ]
+            | inr way ↦
+                let vacant : (idx < length ss) × (get_elem? ss idx ≡ some none) =
+                    elim placed [
+                      | inl a ↦ absurd (way.if-idx-len.is (omega only (a.0, fits.0, known.len-2.ensures.value)))
+                      | inr b ↦
+                          ( b.0
+                          , elim (slab_flat_none {V = g.V.Value} (get_elem? ss idx) known.insert-idx.ensures.was_vacant) [
+                              | inl out ↦ absurd (some_none (sym (has_some ss idx b.0).1 ∙ out))
+                              | inr it ↦ it
+                            ] )
+                    ] in
+                let ev : get_elem? vs idx ≡ some way.element-value.value =
+                    subst (λ l. get_elem? l idx ≡ some way.element-value.value) way.deref.ensures.value way.element-value.is in
+                inr ( way.element-value.value
+                    , ev
+                    , vacant.1
+                    , way.self-versions-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value
+                        ∙ ap (λ l. set l idx way.next.result) way.deref_mut.ensures.before
+                        ∙ ap (λ k. set vs idx k) way.next.is
+                    , elim placed [ | inl a ↦ absurd (way.if-idx-len.is (omega only (a.0, fits.0, known.len-2.ensures.value))) | inr b ↦ b.1 ]
+                    , way.version-is ∙ way.next.is )
+          ];
+        } in
+    subst (λ m. Sets (idx, known.if-idx-len.version) (some x) m known.args.self.new) (sym known.fields_of-self.is)
+      (subst (λ m. Sets (idx, known.if-idx-len.version) (some x) (cells vs ss) m) (sym known.end-self) (step_after step))
+
+pub impl-SlotMap-V-insert-returns-clause-counted
+    : ⦃the-Slab-read : Slab-read-Hidden {𝓁}⦄ → needs.impl-SlotMap-V-insert-returns-clause-counted-goal
+impl-SlotMap-V-insert-returns-clause-counted g known =
+    let fits = known.invariant_of-self.fits in
+    let vs = known.fields_of-self.versions in
+    let slab = known.fields_of-self.slab in
+    let ss = slab.slots in
+    let new = known.borrow-insert.new in
+    let idx = known.insert-idx.result in
+    let x = known.args.value in
+    let placed = shape slab new idx (some x) known.insert-idx.ensures.key known.insert-idx.ensures.after
+        known.insert-idx.ensures.is_there in
+    let step : Step vs ss known.if-idx-len.self-versions new.slots known.fields_of-self.count idx known.if-idx-len.version x =
+        record {
+          fits = fits;
+          way = elim known.if-idx-len.branch [
+            | inl way ↦
+                elim placed [
+                  | inl a ↦
+                      inl ( omega only (a.0, fits.0)
+                          , way.self-versions-is ∙ way.push.ensures.value
+                          , a.1
+                          , way.version-is
+                          , elim known.not-then-len-ge4294967294.branch [
+                              | inl low ↦ omega only (low.if-len-ge4294967294.is, known.len.ensures.value)
+                              | inr high ↦
+                                  absurd (high.if-vacant_key-len.is
+                                    (high.vacant_key.ensures.value ∙ sym known.insert-idx.ensures.key ∙ a.0 ∙ sym fits.0
+                                      ∙ sym high.len-then-len-ge4294967294.ensures.value))
+                            ] )
+                  | inr b ↦ absurd (omega only (b.0, fits.0, way.if-idx-len.is, known.len-2.ensures.value))
+                ]
+            | inr way ↦
+                let vacant : (idx < length ss) × (get_elem? ss idx ≡ some none) =
+                    elim placed [
+                      | inl a ↦ absurd (way.if-idx-len.is (omega only (a.0, fits.0, known.len-2.ensures.value)))
+                      | inr b ↦
+                          ( b.0
+                          , elim (slab_flat_none {V = g.V.Value} (get_elem? ss idx) known.insert-idx.ensures.was_vacant) [
+                              | inl out ↦ absurd (some_none (sym (has_some ss idx b.0).1 ∙ out))
+                              | inr it ↦ it
+                            ] )
+                    ] in
+                let ev : get_elem? vs idx ≡ some way.element-value.value =
+                    subst (λ l. get_elem? l idx ≡ some way.element-value.value) way.deref.ensures.value way.element-value.is in
+                inr ( way.element-value.value
+                    , ev
+                    , vacant.1
+                    , way.self-versions-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value
+                        ∙ ap (λ l. set l idx way.next.result) way.deref_mut.ensures.before
+                        ∙ ap (λ k. set vs idx k) way.next.is
+                    , elim placed [ | inl a ↦ absurd (way.if-idx-len.is (omega only (a.0, fits.0, known.len-2.ensures.value))) | inr b ↦ b.1 ]
+                    , way.version-is ∙ way.next.is )
+          ];
+        } in
+    subst (λ m. count known.args.self.new ≡ count m + 1) (sym known.fields_of-self.is)
+      (subst (λ m. count m ≡ count (cells vs ss) + 1) (sym known.end-self) (step_counted step))
+
+pub impl-SlotMap-V-insert-cast-result
+    : ⦃the-Slab-read : Slab-read-Hidden {𝓁}⦄ → needs.impl-SlotMap-V-insert-cast-result-goal
+impl-SlotMap-V-insert-cast-result g known =
+    let fits = known.invariant_of-self.fits in
+    let vs = known.fields_of-self.versions in
+    let slab = known.fields_of-self.slab in
+    let ss = slab.slots in
+    let new = known.borrow-insert.new in
+    let idx = known.insert-idx.result in
+    let x = known.args.value in
+    let placed = shape slab new idx (some x) known.insert-idx.ensures.key known.insert-idx.ensures.after
+        known.insert-idx.ensures.is_there in
+    let step : Step vs ss known.if-idx-len.self-versions new.slots known.fields_of-self.count idx known.if-idx-len.version x =
+        record {
+          fits = fits;
+          way = elim known.if-idx-len.branch [
+            | inl way ↦
+                elim placed [
+                  | inl a ↦
+                      inl ( omega only (a.0, fits.0)
+                          , way.self-versions-is ∙ way.push.ensures.value
+                          , a.1
+                          , way.version-is
+                          , elim known.not-then-len-ge4294967294.branch [
+                              | inl low ↦ omega only (low.if-len-ge4294967294.is, known.len.ensures.value)
+                              | inr high ↦
+                                  absurd (high.if-vacant_key-len.is
+                                    (high.vacant_key.ensures.value ∙ sym known.insert-idx.ensures.key ∙ a.0 ∙ sym fits.0
+                                      ∙ sym high.len-then-len-ge4294967294.ensures.value))
+                            ] )
+                  | inr b ↦ absurd (omega only (b.0, fits.0, way.if-idx-len.is, known.len-2.ensures.value))
+                ]
+            | inr way ↦
+                let vacant : (idx < length ss) × (get_elem? ss idx ≡ some none) =
+                    elim placed [
+                      | inl a ↦ absurd (way.if-idx-len.is (omega only (a.0, fits.0, known.len-2.ensures.value)))
+                      | inr b ↦
+                          ( b.0
+                          , elim (slab_flat_none {V = g.V.Value} (get_elem? ss idx) known.insert-idx.ensures.was_vacant) [
+                              | inl out ↦ absurd (some_none (sym (has_some ss idx b.0).1 ∙ out))
+                              | inr it ↦ it
+                            ] )
+                    ] in
+                let ev : get_elem? vs idx ≡ some way.element-value.value =
+                    subst (λ l. get_elem? l idx ≡ some way.element-value.value) way.deref.ensures.value way.element-value.is in
+                inr ( way.element-value.value
+                    , ev
+                    , vacant.1
+                    , way.self-versions-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value
+                        ∙ ap (λ l. set l idx way.next.result) way.deref_mut.ensures.before
+                        ∙ ap (λ k. set vs idx k) way.next.is
+                    , elim placed [ | inl a ↦ absurd (way.if-idx-len.is (omega only (a.0, fits.0, known.len-2.ensures.value))) | inr b ↦ b.1 ]
+                    , way.version-is ∙ way.next.is )
+          ];
+        } in
+    omega only (step_below step)
+
+pub impl-SlotMap-V-insert-in_bounds-value
+    : ⦃the-Slab-read : Slab-read-Hidden {𝓁}⦄ → needs.impl-SlotMap-V-insert-in_bounds-value-goal
+impl-SlotMap-V-insert-in_bounds-value g known =
+    let fits = known.invariant_of-self.fits in
+    let vs = known.fields_of-self.versions in
+    let slab = known.fields_of-self.slab in
+    let ss = slab.slots in
+    let new = known.borrow-insert.new in
+    let idx = known.insert-idx.result in
+    let x = known.args.value in
+    let placed = shape slab new idx (some x) known.insert-idx.ensures.key known.insert-idx.ensures.after
+        known.insert-idx.ensures.is_there in
+    let vacant : (idx < length ss) × (get_elem? ss idx ≡ some none) =
+        elim placed [
+          | inl a ↦ absurd (known.if-idx-len.is (omega only (a.0, fits.0, known.len-2.ensures.value)))
+          | inr b ↦
+              ( b.0
+              , elim (slab_flat_none {V = g.V.Value} (get_elem? ss idx) known.insert-idx.ensures.was_vacant) [
+                  | inl out ↦ absurd (some_none (sym (has_some ss idx b.0).1 ∙ out))
+                  | inr it ↦ it
+                ] )
+        ] in
+    omega only (vacant.0, fits.0, ap length known.deref.ensures.value)
+
+pub impl-SlotMap-V-insert-in_bounds-value-2
+    : ⦃the-Slab-read : Slab-read-Hidden {𝓁}⦄ → needs.impl-SlotMap-V-insert-in_bounds-value-2-goal
+impl-SlotMap-V-insert-in_bounds-value-2 g known =
+    let fits = known.invariant_of-self.fits in
+    let vs = known.fields_of-self.versions in
+    let slab = known.fields_of-self.slab in
+    let ss = slab.slots in
+    let new = known.borrow-insert.new in
+    let idx = known.insert-idx.result in
+    let x = known.args.value in
+    let placed = shape slab new idx (some x) known.insert-idx.ensures.key known.insert-idx.ensures.after
+        known.insert-idx.ensures.is_there in
+    let vacant : (idx < length ss) × (get_elem? ss idx ≡ some none) =
+        elim placed [
+          | inl a ↦ absurd (known.if-idx-len.is (omega only (a.0, fits.0, known.len-2.ensures.value)))
+          | inr b ↦
+              ( b.0
+              , elim (slab_flat_none {V = g.V.Value} (get_elem? ss idx) known.insert-idx.ensures.was_vacant) [
+                  | inl out ↦ absurd (some_none (sym (has_some ss idx b.0).1 ∙ out))
+                  | inr it ↦ it
+                ] )
+        ] in
+    omega only (vacant.0, fits.0, ap length known.deref_mut.ensures.before)
+
+pub impl-SlotMap-V-insert-overflow_add-next
+    : ⦃the-Slab-read : Slab-read-Hidden {𝓁}⦄ → needs.impl-SlotMap-V-insert-overflow_add-next-goal
+impl-SlotMap-V-insert-overflow_add-next g known =
+    let fits = known.invariant_of-self.fits in
+    let vs = known.fields_of-self.versions in
+    let slab = known.fields_of-self.slab in
+    let ss = slab.slots in
+    let new = known.borrow-insert.new in
+    let idx = known.insert-idx.result in
+    let x = known.args.value in
+    let placed = shape slab new idx (some x) known.insert-idx.ensures.key known.insert-idx.ensures.after
+        known.insert-idx.ensures.is_there in
+    let vacant : (idx < length ss) × (get_elem? ss idx ≡ some none) =
+        elim placed [
+          | inl a ↦ absurd (known.if-idx-len.is (omega only (a.0, fits.0, known.len-2.ensures.value)))
+          | inr b ↦
+              ( b.0
+              , elim (slab_flat_none {V = g.V.Value} (get_elem? ss idx) known.insert-idx.ensures.was_vacant) [
+                  | inl out ↦ absurd (some_none (sym (has_some ss idx b.0).1 ∙ out))
+                  | inr it ↦ it
+                ] )
+        ] in
+    let ev : get_elem? vs idx ≡ some known.element-value.value =
+        subst (λ l. get_elem? l idx ≡ some known.element-value.value) known.deref.ensures.value known.element-value.is in
+    omega only (fits.3 idx known.element-value.value ev vacant.1)
+
+pub impl-SlotMap-V-insert-overflow_add-count
+    : ⦃the-Slab-read : Slab-read-Hidden {𝓁}⦄ → needs.impl-SlotMap-V-insert-overflow_add-count-goal
+impl-SlotMap-V-insert-overflow_add-count g known =
+    let fits = known.invariant_of-self.fits in
+    let vs = known.fields_of-self.versions in
+    let ss = known.fields_of-self.slab.slots in
+    omega only (fits.2, count_live (cells vs ss), live_le (cells vs ss), length_cells vs ss fits.0, fits.1,
+      known.wide_words.address_space)
+
+pub impl-SlotMap-V-insert-panic!abort-allowed
+    : ⦃the-Slab-read : Slab-read-Hidden {𝓁}⦄ → needs.impl-SlotMap-V-insert-panic!abort-allowed-goal
+impl-SlotMap-V-insert-panic!abort-allowed g known _ =
+    let fits = known.invariant_of-self.fits in
+    let vs = known.fields_of-self.versions in
+    let ss = known.fields_of-self.slab.slots in
+    omega only (known.if-len-ge4294967294.is, known.len.ensures.value, length_cells vs ss fits.0,
+      ap length known.fields_of-self.is)
+
+pub impl-SlotMap-V-capacity-returns
+    : ⦃the-Slab-read : Slab-read-Hidden {𝓁}⦄ → needs.impl-SlotMap-V-capacity-returns-goal
+impl-SlotMap-V-capacity-returns g known =
+    let fits = known.invariant_of-self.fits in
+    let vs = known.fields_of-self.versions in
+    let ss = known.fields_of-self.slab.slots in
+    omega only (known.capacity.ensures.value, known.saturating_sub.ensures.value, length_cells vs ss fits.0, fits.0,
+      ap length known.fields_of-self.is)
+
+pub impl-SlotMap-V-remove-in_bounds-value
+    : ⦃the-Slab-read : Slab-read-Hidden {𝓁}⦄ → needs.impl-SlotMap-V-remove-in_bounds-value-goal
+impl-SlotMap-V-remove-in_bounds-value g known =
+    let fits = known.invariant_of-self.fits in
+    let vs = known.fields_of-self.versions in
+    let slab = known.fields_of-self.slab in
+    let ss = slab.slots in
+    let key : Key = (known.fields_of-key.idx, known.fields_of-key.version) in
+    let idx = known.idx.result in
+    let found : is_some (resolve (cells vs ss) key) ≡ true =
+        subst (λ k. is_some (resolve (cells vs ss) k) ≡ true) known.fields_of-key.is
+          (subst (λ m. is_some (resolve m known.args.key) ≡ true) known.fields_of-self.is
+            (sym known.contains_key.ensures.value ∙ known.if-not-contains_key.is)) in
+    let l = live_key vs ss key fits.0 found in
+    let lversion : get_elem? vs idx ≡ some key.1 = subst (λ i. get_elem? vs i ≡ some key.1) (sym known.idx.is) l.version in
+    let lslot : get_elem? ss idx ≡ some (some (some l.value)) =
+        subst (λ i. get_elem? ss i ≡ some (some (some l.value))) (sym known.idx.is) l.slot in
+    let got : slab_get slab idx ≡ some (some l.value) = ap slab_flat lslot in
+    subst (λ m. idx < length m) (sym known.deref-version.ensures.value) (at_bound vs idx lversion)
+
+pub impl-SlotMap-V-remove-in_bounds-value-2
+    : ⦃the-Slab-read : Slab-read-Hidden {𝓁}⦄ → needs.impl-SlotMap-V-remove-in_bounds-value-2-goal
+impl-SlotMap-V-remove-in_bounds-value-2 g known =
+    let fits = known.invariant_of-self.fits in
+    let vs = known.fields_of-self.versions in
+    let slab = known.fields_of-self.slab in
+    let ss = slab.slots in
+    let key : Key = (known.fields_of-key.idx, known.fields_of-key.version) in
+    let idx = known.idx.result in
+    let found : is_some (resolve (cells vs ss) key) ≡ true =
+        subst (λ k. is_some (resolve (cells vs ss) k) ≡ true) known.fields_of-key.is
+          (subst (λ m. is_some (resolve m known.args.key) ≡ true) known.fields_of-self.is
+            (sym known.contains_key.ensures.value ∙ known.if-not-contains_key.is)) in
+    let l = live_key vs ss key fits.0 found in
+    let lversion : get_elem? vs idx ≡ some key.1 = subst (λ i. get_elem? vs i ≡ some key.1) (sym known.idx.is) l.version in
+    let lslot : get_elem? ss idx ≡ some (some (some l.value)) =
+        subst (λ i. get_elem? ss i ≡ some (some (some l.value))) (sym known.idx.is) l.slot in
+    let got : slab_get slab idx ≡ some (some l.value) = ap slab_flat lslot in
+    subst (λ m. idx < length m) (sym known.deref_mut.ensures.before) (at_bound vs idx lversion)
+
+pub impl-SlotMap-V-remove-overflow_sub-count
+    : ⦃the-Slab-read : Slab-read-Hidden {𝓁}⦄ → needs.impl-SlotMap-V-remove-overflow_sub-count-goal
+impl-SlotMap-V-remove-overflow_sub-count g known =
+    let fits = known.invariant_of-self.fits in
+    let vs = known.fields_of-self.versions in
+    let slab = known.fields_of-self.slab in
+    let ss = slab.slots in
+    let key : Key = (known.fields_of-key.idx, known.fields_of-key.version) in
+    let idx = known.idx.result in
+    let found : is_some (resolve (cells vs ss) key) ≡ true =
+        subst (λ k. is_some (resolve (cells vs ss) k) ≡ true) known.fields_of-key.is
+          (subst (λ m. is_some (resolve m known.args.key) ≡ true) known.fields_of-self.is
+            (sym known.contains_key.ensures.value ∙ known.if-not-contains_key.is)) in
+    let l = live_key vs ss key fits.0 found in
+    let lversion : get_elem? vs idx ≡ some key.1 = subst (λ i. get_elem? vs i ≡ some key.1) (sym known.idx.is) l.version in
+    let lslot : get_elem? ss idx ≡ some (some (some l.value)) =
+        subst (λ i. get_elem? ss i ≡ some (some (some l.value))) (sym known.idx.is) l.slot in
+    let got : slab_get slab idx ≡ some (some l.value) = ap slab_flat lslot in
+    omega only (fits.2, count_live (cells vs ss), live_count vs ss key l)
+
+pub impl-SlotMap-V-remove-invariant_of-self
+    : ⦃the-Slab-read : Slab-read-Hidden {𝓁}⦄ → needs.impl-SlotMap-V-remove-invariant_of-self-goal
+impl-SlotMap-V-remove-invariant_of-self g known =
+    let fits = known.invariant_of-self.fits in
+    let vs = known.fields_of-self.versions in
+    let slab = known.fields_of-self.slab in
+    let ss = slab.slots in
+    let key : Key = (known.fields_of-key.idx, known.fields_of-key.version) in
+    let idx = known.idx.result in
+    let found : is_some (resolve (cells vs ss) key) ≡ true =
+        subst (λ k. is_some (resolve (cells vs ss) k) ≡ true) known.fields_of-key.is
+          (subst (λ m. is_some (resolve m known.args.key) ≡ true) known.fields_of-self.is
+            (sym known.contains_key.ensures.value ∙ known.if-not-contains_key.is)) in
+    let l = live_key vs ss key fits.0 found in
+    let lversion : get_elem? vs idx ≡ some key.1 = subst (λ i. get_elem? vs i ≡ some key.1) (sym known.idx.is) l.version in
+    let lslot : get_elem? ss idx ≡ some (some (some l.value)) =
+        subst (λ i. get_elem? ss i ≡ some (some (some l.value))) (sym known.idx.is) l.slot in
+    let got : slab_get slab idx ≡ some (some l.value) = ap slab_flat lslot in
+    let ev : known.element-value.value ≡ key.1 =
+        some_inj (sym (subst (λ m. get_elem? m idx ≡ some known.element-value.value) known.deref-version.ensures.value
+          known.element-value.is) ∙ lversion) in
+    let step : Removal vs ss known.if-version.self-versions known.if-version.self-slab.slots known.fields_of-self.count key =
+        record {
+          fits = fits;
+          live = l;
+          way = elim known.if-version.branch [
+            | inl way ↦
+                let lent : (r : Option (MutValue (Option g.V.Value))) → way.get_mut.result ≡ r → Lends slab way.borrow-get_mut.new idx r =
+                    λ r is. subst (Lends slab way.borrow-get_mut.new idx) is way.get_mut.ensures.value in
+                elim way.match-get_mut.branch [
+                  | inl m ↦
+                      let lends = lent (some m.in-Some.field-0) m.in-Some.is in
+                      inl ( omega only (way.if-version.is, ev)
+                          , way.self-versions-is
+                          , ap (λ s. s.slots) (way.self-slab-is ∙ lends.1)
+                            ∙ ap (λ o. set ss idx (some o)) m.take.ensures.unnamed-2
+                            ∙ ap (λ i. set ss i (some none)) known.idx.is )
+                  | inr m ↦ absurd (some_none (sym got ∙ (lent none m.in-None.is).0))
+                ]
+            | inr way ↦
+                let removes : way.borrow-try_remove.new ≡ removed slab idx =
+                    way.try_remove.ensures.after ∙ ap (λ o. cond (is_some o) (removed slab idx) slab) got in
+                inr ( omega only (way.if-version.is, ev)
+                    , way.self-versions-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value
+                      ∙ ap (λ m. set m idx (known.element-value.value + 1)) way.deref_mut.ensures.before
+                      ∙ ap (λ k. set vs idx (k + 1)) ev ∙ ap (λ i. set vs i (key.1 + 1)) known.idx.is
+                    , ap (λ s. s.slots) (way.self-slab-is ∙ removes) ∙ ap (λ i. set ss i none) known.idx.is )
+          ];
+        } in
+    record { fits = Rattle.slotmap.crate.proofs.Removing.step_fits step; }
+
+pub impl-SlotMap-V-remove-returns-clause-after
+    : ⦃the-Slab-read : Slab-read-Hidden {𝓁}⦄ → needs.impl-SlotMap-V-remove-returns-clause-after-goal
+impl-SlotMap-V-remove-returns-clause-after g known =
+    let fits = known.invariant_of-self.fits in
+    let vs = known.fields_of-self.versions in
+    let slab = known.fields_of-self.slab in
+    let ss = slab.slots in
+    let key : Key = (known.fields_of-key.idx, known.fields_of-key.version) in
+    let idx = known.idx.result in
+    let found : is_some (resolve (cells vs ss) key) ≡ true =
+        subst (λ k. is_some (resolve (cells vs ss) k) ≡ true) known.fields_of-key.is
+          (subst (λ m. is_some (resolve m known.args.key) ≡ true) known.fields_of-self.is
+            (sym known.contains_key.ensures.value ∙ known.if-not-contains_key.is)) in
+    let l = live_key vs ss key fits.0 found in
+    let lversion : get_elem? vs idx ≡ some key.1 = subst (λ i. get_elem? vs i ≡ some key.1) (sym known.idx.is) l.version in
+    let lslot : get_elem? ss idx ≡ some (some (some l.value)) =
+        subst (λ i. get_elem? ss i ≡ some (some (some l.value))) (sym known.idx.is) l.slot in
+    let got : slab_get slab idx ≡ some (some l.value) = ap slab_flat lslot in
+    let ev : known.element-value.value ≡ key.1 =
+        some_inj (sym (subst (λ m. get_elem? m idx ≡ some known.element-value.value) known.deref-version.ensures.value
+          known.element-value.is) ∙ lversion) in
+    let step : Removal vs ss known.if-version.self-versions known.if-version.self-slab.slots known.fields_of-self.count key =
+        record {
+          fits = fits;
+          live = l;
+          way = elim known.if-version.branch [
+            | inl way ↦
+                let lent : (r : Option (MutValue (Option g.V.Value))) → way.get_mut.result ≡ r → Lends slab way.borrow-get_mut.new idx r =
+                    λ r is. subst (Lends slab way.borrow-get_mut.new idx) is way.get_mut.ensures.value in
+                elim way.match-get_mut.branch [
+                  | inl m ↦
+                      let lends = lent (some m.in-Some.field-0) m.in-Some.is in
+                      inl ( omega only (way.if-version.is, ev)
+                          , way.self-versions-is
+                          , ap (λ s. s.slots) (way.self-slab-is ∙ lends.1)
+                            ∙ ap (λ o. set ss idx (some o)) m.take.ensures.unnamed-2
+                            ∙ ap (λ i. set ss i (some none)) known.idx.is )
+                  | inr m ↦ absurd (some_none (sym got ∙ (lent none m.in-None.is).0))
+                ]
+            | inr way ↦
+                let removes : way.borrow-try_remove.new ≡ removed slab idx =
+                    way.try_remove.ensures.after ∙ ap (λ o. cond (is_some o) (removed slab idx) slab) got in
+                inr ( omega only (way.if-version.is, ev)
+                    , way.self-versions-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value
+                      ∙ ap (λ m. set m idx (known.element-value.value + 1)) way.deref_mut.ensures.before
+                      ∙ ap (λ k. set vs idx (k + 1)) ev ∙ ap (λ i. set vs i (key.1 + 1)) known.idx.is
+                    , ap (λ s. s.slots) (way.self-slab-is ∙ removes) ∙ ap (λ i. set ss i none) known.idx.is )
+          ];
+        } in
+    subst (λ k. Sets k none known.args.self.old known.args.self.new) (sym known.fields_of-key.is)
+      (subst (λ m. Sets key none m known.args.self.new) (sym known.fields_of-self.is)
+        (subst (λ m. Sets key none (cells vs ss) m) (sym known.end-self) (Rattle.slotmap.crate.proofs.Removing.step_after step)))
+
+pub impl-SlotMap-V-remove-returns-clause-dead
+    : ⦃the-Slab-read : Slab-read-Hidden {𝓁}⦄ → needs.impl-SlotMap-V-remove-returns-clause-dead-goal
+impl-SlotMap-V-remove-returns-clause-dead g known =
+    let fits = known.invariant_of-self.fits in
+    let vs = known.fields_of-self.versions in
+    let slab = known.fields_of-self.slab in
+    let ss = slab.slots in
+    let key : Key = (known.fields_of-key.idx, known.fields_of-key.version) in
+    let idx = known.idx.result in
+    let found : is_some (resolve (cells vs ss) key) ≡ true =
+        subst (λ k. is_some (resolve (cells vs ss) k) ≡ true) known.fields_of-key.is
+          (subst (λ m. is_some (resolve m known.args.key) ≡ true) known.fields_of-self.is
+            (sym known.contains_key.ensures.value ∙ known.if-not-contains_key.is)) in
+    let l = live_key vs ss key fits.0 found in
+    let lversion : get_elem? vs idx ≡ some key.1 = subst (λ i. get_elem? vs i ≡ some key.1) (sym known.idx.is) l.version in
+    let lslot : get_elem? ss idx ≡ some (some (some l.value)) =
+        subst (λ i. get_elem? ss i ≡ some (some (some l.value))) (sym known.idx.is) l.slot in
+    let got : slab_get slab idx ≡ some (some l.value) = ap slab_flat lslot in
+    let ev : known.element-value.value ≡ key.1 =
+        some_inj (sym (subst (λ m. get_elem? m idx ≡ some known.element-value.value) known.deref-version.ensures.value
+          known.element-value.is) ∙ lversion) in
+    let step : Removal vs ss known.if-version.self-versions known.if-version.self-slab.slots known.fields_of-self.count key =
+        record {
+          fits = fits;
+          live = l;
+          way = elim known.if-version.branch [
+            | inl way ↦
+                let lent : (r : Option (MutValue (Option g.V.Value))) → way.get_mut.result ≡ r → Lends slab way.borrow-get_mut.new idx r =
+                    λ r is. subst (Lends slab way.borrow-get_mut.new idx) is way.get_mut.ensures.value in
+                elim way.match-get_mut.branch [
+                  | inl m ↦
+                      let lends = lent (some m.in-Some.field-0) m.in-Some.is in
+                      inl ( omega only (way.if-version.is, ev)
+                          , way.self-versions-is
+                          , ap (λ s. s.slots) (way.self-slab-is ∙ lends.1)
+                            ∙ ap (λ o. set ss idx (some o)) m.take.ensures.unnamed-2
+                            ∙ ap (λ i. set ss i (some none)) known.idx.is )
+                  | inr m ↦ absurd (some_none (sym got ∙ (lent none m.in-None.is).0))
+                ]
+            | inr way ↦
+                let removes : way.borrow-try_remove.new ≡ removed slab idx =
+                    way.try_remove.ensures.after ∙ ap (λ o. cond (is_some o) (removed slab idx) slab) got in
+                inr ( omega only (way.if-version.is, ev)
+                    , way.self-versions-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value
+                      ∙ ap (λ m. set m idx (known.element-value.value + 1)) way.deref_mut.ensures.before
+                      ∙ ap (λ k. set vs idx (k + 1)) ev ∙ ap (λ i. set vs i (key.1 + 1)) known.idx.is
+                    , ap (λ s. s.slots) (way.self-slab-is ∙ removes) ∙ ap (λ i. set ss i none) known.idx.is )
+          ];
+        } in
+    λ _. subst (λ k. Dead known.args.self.new k) (sym known.fields_of-key.is)
+      (subst (λ m. Dead m key) (sym known.end-self) (Rattle.slotmap.crate.proofs.Removing.step_dead step))
+
+pub impl-SlotMap-V-remove-returns-clause-counted
+    : ⦃the-Slab-read : Slab-read-Hidden {𝓁}⦄ → needs.impl-SlotMap-V-remove-returns-clause-counted-goal
+impl-SlotMap-V-remove-returns-clause-counted g known =
+    let fits = known.invariant_of-self.fits in
+    let vs = known.fields_of-self.versions in
+    let slab = known.fields_of-self.slab in
+    let ss = slab.slots in
+    let key : Key = (known.fields_of-key.idx, known.fields_of-key.version) in
+    let idx = known.idx.result in
+    let found : is_some (resolve (cells vs ss) key) ≡ true =
+        subst (λ k. is_some (resolve (cells vs ss) k) ≡ true) known.fields_of-key.is
+          (subst (λ m. is_some (resolve m known.args.key) ≡ true) known.fields_of-self.is
+            (sym known.contains_key.ensures.value ∙ known.if-not-contains_key.is)) in
+    let l = live_key vs ss key fits.0 found in
+    let lversion : get_elem? vs idx ≡ some key.1 = subst (λ i. get_elem? vs i ≡ some key.1) (sym known.idx.is) l.version in
+    let lslot : get_elem? ss idx ≡ some (some (some l.value)) =
+        subst (λ i. get_elem? ss i ≡ some (some (some l.value))) (sym known.idx.is) l.slot in
+    let got : slab_get slab idx ≡ some (some l.value) = ap slab_flat lslot in
+    let ev : known.element-value.value ≡ key.1 =
+        some_inj (sym (subst (λ m. get_elem? m idx ≡ some known.element-value.value) known.deref-version.ensures.value
+          known.element-value.is) ∙ lversion) in
+    let step : Removal vs ss known.if-version.self-versions known.if-version.self-slab.slots known.fields_of-self.count key =
+        record {
+          fits = fits;
+          live = l;
+          way = elim known.if-version.branch [
+            | inl way ↦
+                let lent : (r : Option (MutValue (Option g.V.Value))) → way.get_mut.result ≡ r → Lends slab way.borrow-get_mut.new idx r =
+                    λ r is. subst (Lends slab way.borrow-get_mut.new idx) is way.get_mut.ensures.value in
+                elim way.match-get_mut.branch [
+                  | inl m ↦
+                      let lends = lent (some m.in-Some.field-0) m.in-Some.is in
+                      inl ( omega only (way.if-version.is, ev)
+                          , way.self-versions-is
+                          , ap (λ s. s.slots) (way.self-slab-is ∙ lends.1)
+                            ∙ ap (λ o. set ss idx (some o)) m.take.ensures.unnamed-2
+                            ∙ ap (λ i. set ss i (some none)) known.idx.is )
+                  | inr m ↦ absurd (some_none (sym got ∙ (lent none m.in-None.is).0))
+                ]
+            | inr way ↦
+                let removes : way.borrow-try_remove.new ≡ removed slab idx =
+                    way.try_remove.ensures.after ∙ ap (λ o. cond (is_some o) (removed slab idx) slab) got in
+                inr ( omega only (way.if-version.is, ev)
+                    , way.self-versions-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value
+                      ∙ ap (λ m. set m idx (known.element-value.value + 1)) way.deref_mut.ensures.before
+                      ∙ ap (λ k. set vs idx (k + 1)) ev ∙ ap (λ i. set vs i (key.1 + 1)) known.idx.is
+                    , ap (λ s. s.slots) (way.self-slab-is ∙ removes) ∙ ap (λ i. set ss i none) known.idx.is )
+          ];
+        } in
+    let was : is_some (resolve known.args.self.old known.args.key) ≡ true =
+        sym known.contains_key.ensures.value ∙ known.if-not-contains_key.is in
+    subst (λ b. count known.args.self.new + cond b 1 0 ≡ count known.args.self.old) (sym was)
+      (subst (λ m. count known.args.self.new + 1 ≡ count m) (sym known.fields_of-self.is)
+        (subst (λ m. count m + 1 ≡ count (cells vs ss)) (sym known.end-self) (Rattle.slotmap.crate.proofs.Removing.step_counted step)))
+
+pub impl-SlotMap-V-remove-returns
+    : ⦃the-Slab-read : Slab-read-Hidden {𝓁}⦄ → needs.impl-SlotMap-V-remove-returns-goal
+impl-SlotMap-V-remove-returns g known =
+    let fits = known.invariant_of-self.fits in
+    let vs = known.fields_of-self.versions in
+    let slab = known.fields_of-self.slab in
+    let ss = slab.slots in
+    let key : Key = (known.fields_of-key.idx, known.fields_of-key.version) in
+    let idx = known.idx.result in
+    let found : is_some (resolve (cells vs ss) key) ≡ true =
+        subst (λ k. is_some (resolve (cells vs ss) k) ≡ true) known.fields_of-key.is
+          (subst (λ m. is_some (resolve m known.args.key) ≡ true) known.fields_of-self.is
+            (sym known.contains_key.ensures.value ∙ known.if-not-contains_key.is)) in
+    let l = live_key vs ss key fits.0 found in
+    let lversion : get_elem? vs idx ≡ some key.1 = subst (λ i. get_elem? vs i ≡ some key.1) (sym known.idx.is) l.version in
+    let lslot : get_elem? ss idx ≡ some (some (some l.value)) =
+        subst (λ i. get_elem? ss i ≡ some (some (some l.value))) (sym known.idx.is) l.slot in
+    let got : slab_get slab idx ≡ some (some l.value) = ap slab_flat lslot in
+    let value : known.if-version.value ≡ some l.value =
+        elim known.if-version.branch [
+          | inl way ↦
+              let lent : (r : Option (MutValue (Option g.V.Value))) → way.get_mut.result ≡ r → Lends slab way.borrow-get_mut.new idx r =
+                  λ r is. subst (Lends slab way.borrow-get_mut.new idx) is way.get_mut.ensures.value in
+              elim way.match-get_mut.branch [
+                | inl m ↦
+                    let lends = lent (some m.in-Some.field-0) m.in-Some.is in
+                    way.value-is ∙ m.value-is ∙ m.take.ensures.value ∙ some_inj (sym lends.0 ∙ got)
+                | inr m ↦ absurd (some_none (sym got ∙ (lent none m.in-None.is).0))
+              ]
+          | inr way ↦
+              elim way.match-try_remove.branch [
+                | inl m ↦ way.value-is ∙ m.value-is ∙ some_inj (sym m.in-Some-try_remove.is ∙ way.try_remove.ensures.value ∙ got)
+                | inr m ↦ absurd (some_none (sym got ∙ sym way.try_remove.ensures.value ∙ m.in-None-try_remove.is))
+              ]
+        ] in
+    value ∙ sym (subst (λ k. resolve known.args.self.old k ≡ some l.value) (sym known.fields_of-key.is)
+      (subst (λ m. resolve m key ≡ some l.value) (sym known.fields_of-self.is) (live_resolve vs ss key l)))

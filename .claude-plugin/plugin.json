@@ -1,0 +1,12 @@
+{
+  "name": "slotmap-rattle",
+  "version": "0.1.0",
+  "description": "Use slotmap-rattle, a proved `SlotMap<V>` for Rattle: a value gets a key with a version, a key finds its value until it is removed, and a removed key never finds a value again.",
+  "author": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "license": "GPL-3.0-only",
+  "homepage": "https://github.com/jiayaoqijia/slotmap-rattle",
+  "repository": "https://github.com/jiayaoqijia/slotmap-rattle"
+}

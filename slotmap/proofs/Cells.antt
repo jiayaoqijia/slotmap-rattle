@@ -1,0 +1,247 @@
+-- Copyright 2026 The slotmap-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The cells of a slot map: what reading, writing and adding a slot does to them, and to what the keys find.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same, drop_next, has_some
+from Rattle.slab.specs use Slab, flat as slab_flat, get as slab_get
+from Rattle.slotmap.specs use Cells, Dead, Key, Unborn, cells, count, flat, pairs, pairs_from, resolve, same_key
+from native.Bool use eqb, eqb-eq-true_iff
+from native.List use drop, get_elem?, get_elem?-eq-none, length, set
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub bool_cases : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+bool_cases true = inl refl
+bool_cases false = inr refl
+
+pub true_false : true ≡ false → ⊥
+true_false e = subst (λ b. cond b (Unit {0}) ⊥) e tt
+
+pub some_none : {A : Type 0} {a : A} → some a ≡ none → ⊥
+some_none e = subst (λ o. elim o [ some _ ↦ Unit {0} | none ↦ ⊥ ]) e tt
+
+pub some_inj : {A : Type 0} {a b : A} → some a ≡ some b → a ≡ b
+some_inj {a = a} e = ap (λ o. elim o [ some x ↦ x | none ↦ a ]) e
+
+pub eqb_true : (a b : ℕ) → eqb a b ≡ true → a ≡ b
+eqb_true a b e = (eqb-eq-true_iff a b).0 e
+
+pub eqb_refl : (a : ℕ) → eqb a a ≡ true
+eqb_refl a = (eqb-eq-true_iff a a).1 refl
+
+pub eqb_false : (a b : ℕ) → eqb a b ≡ false → a ≡ b → ⊥
+eqb_false a b e is = true_false (sym (eqb_refl a) ∙ subst (λ x. eqb a x ≡ false) (sym is) e)
+
+pub eqb_ne : (a b : ℕ) → (a ≡ b → ⊥) → eqb a b ≡ false
+eqb_ne a b ne = elim (bool_cases (eqb a b)) [
+    | inl t ↦ absurd (ne (eqb_true a b t))
+    | inr f ↦ f
+  ]
+
+mod _ {V : Type 0} where
+  pub length_cells : (vs : List ℕ) (ss : List (Option (Option V))) → length vs ≡ length ss
+      → length (cells vs ss) ≡ length vs
+  length_cells [] [] _ = refl
+  length_cells [] (_ ∷ _) e = absurd (omega only (e))
+  length_cells (_ ∷ _) [] e = absurd (omega only (e))
+  length_cells (v ∷ vs) (s ∷ ss) e = ap suc (length_cells vs ss (omega only (e)))
+
+  -- The cell of a slot.
+  pub cell_at : (vs : List ℕ) (ss : List (Option (Option V))) (i v : ℕ) (s : Option (Option V))
+      → get_elem? vs i ≡ some v → get_elem? ss i ≡ some s → get_elem? (cells vs ss) i ≡ some (v, flat s)
+  cell_at [] _ _ _ _ e _ = absurd (some_none (sym e))
+  cell_at (_ ∷ _) [] _ _ _ _ e = absurd (some_none (sym e))
+  cell_at (w ∷ vs) (t ∷ ss) zero v s ev es = ap (λ x. some (x, flat t)) (some_inj ev) ∙ ap (λ y. some (v, flat y)) (some_inj es)
+  cell_at (w ∷ vs) (t ∷ ss) (suc i) v s ev es = cell_at vs ss i v s ev es
+
+  -- No cell past the last slot.
+  pub cell_out : (vs : List ℕ) (ss : List (Option (Option V))) (i : ℕ) → length vs ≤ i
+      → get_elem? (cells vs ss) i ≡ none
+  cell_out [] _ _ _ = refl
+  cell_out (_ ∷ _) [] _ _ = refl
+  cell_out (w ∷ vs) (t ∷ ss) zero le = absurd (omega only (le))
+  cell_out (w ∷ vs) (t ∷ ss) (suc i) le = cell_out vs ss i (omega only (le))
+
+  pub cells_set : (vs : List ℕ) (ss : List (Option (Option V))) (i v : ℕ) (s : Option (Option V))
+      → cells (set vs i v) (set ss i s) ≡ set (cells vs ss) i (v, flat s)
+  cells_set [] [] _ _ _ = refl
+  cells_set [] (_ ∷ _) zero _ _ = refl
+  cells_set [] (_ ∷ _) (suc _) _ _ = refl
+  cells_set (_ ∷ _) [] zero _ _ = refl
+  cells_set (_ ∷ _) [] (suc _) _ _ = refl
+  cells_set (w ∷ vs) (t ∷ ss) zero v s = refl
+  cells_set (w ∷ vs) (t ∷ ss) (suc i) v s = ap (λ rest. (w, flat t) ∷ rest) (cells_set vs ss i v s)
+
+  pub set_same : {A : Type 0} (l : List A) (i : ℕ) (x : A) → get_elem? l i ≡ some x → set l i x ≡ l
+  set_same [] _ _ e = absurd (some_none (sym e))
+  set_same (y ∷ l) zero x e = ap (λ z. z ∷ l) (sym (some_inj e))
+  set_same (y ∷ l) (suc i) x e = ap (λ rest. y ∷ rest) (set_same l i x e)
+
+  -- A write to a slot of the slab, with the version as it was.
+  pub cells_set_slot : (vs : List ℕ) (ss : List (Option (Option V))) (i v : ℕ) (s : Option (Option V))
+      → get_elem? vs i ≡ some v → cells vs (set ss i s) ≡ set (cells vs ss) i (v, flat s)
+  cells_set_slot vs ss i v s ev = ap (λ l. cells l (set ss i s)) (sym (set_same vs i v ev)) ∙ cells_set vs ss i v s
+
+  pub cells_append : (vs : List ℕ) (ss : List (Option (Option V))) (v : ℕ) (s : Option (Option V))
+      → length vs ≡ length ss → cells (vs ++ [ v ]) (ss ++ [ s ]) ≡ cells vs ss ++ [ (v, flat s) ]
+  cells_append [] [] v s _ = refl
+  cells_append [] (_ ∷ _) _ _ e = absurd (omega only (e))
+  cells_append (_ ∷ _) [] _ _ e = absurd (omega only (e))
+  cells_append (w ∷ vs) (t ∷ ss) v s e = ap (λ rest. (w, flat t) ∷ rest) (cells_append vs ss v s (omega only (e)))
+
+  -- ---- What the keys find
+
+  -- What a key finds in a slot whose cell is known.
+  pub resolve_at : (map : Cells V) (key : Key) (cell : ℕ × Option V) → get_elem? map key.0 ≡ some cell
+      → resolve map key ≡ cond (eqb cell.0 key.1) cell.1 none
+  resolve_at map key cell e = ap (λ o. elim o [ some c ↦ cond (eqb c.0 key.1) c.1 none | none ↦ none ]) e
+
+  pub resolve_out : (map : Cells V) (key : Key) → get_elem? map key.0 ≡ none → resolve map key ≡ none
+  resolve_out map key e = ap (λ o. elim o [ some c ↦ cond (eqb c.0 key.1) c.1 none | none ↦ none ]) e
+
+  -- After a write to one slot, a key of another slot finds what it found.
+  pub resolve_other : (map : Cells V) (i : ℕ) (cell : ℕ × Option V) (key : Key) → (key.0 ≡ i → ⊥)
+      → resolve (set map i cell) key ≡ resolve map key
+  resolve_other map i cell key ne =
+      ap (λ o. elim o [ some c ↦ cond (eqb c.0 key.1) c.1 none | none ↦ none ]) (at_set_other map i key.0 cell ne)
+
+  pub resolve_here : (map : Cells V) (i : ℕ) (cell : ℕ × Option V) (key : Key) → key.0 ≡ i → i < length map
+      → resolve (set map i cell) key ≡ cond (eqb cell.0 key.1) cell.1 none
+  resolve_here map i cell key is below =
+      resolve_at (set map i cell) key cell (subst (λ j. get_elem? (set map i cell) j ≡ some cell) (sym is)
+        (at_set_same map i cell below))
+
+  -- The same for a slot at the end.
+  pub at_end : {A : Type 0} (l : List A) (x : A) → get_elem? (l ++ [ x ]) (length l) ≡ some x
+  at_end [] x = refl
+  at_end (y ∷ l) x = at_end l x
+
+  pub at_before_end : {A : Type 0} (l : List A) (x : A) (j : ℕ) → j < length l → get_elem? (l ++ [ x ]) j ≡ get_elem? l j
+  at_before_end [] x j lt = absurd (omega only (lt))
+  at_before_end (y ∷ l) x zero _ = refl
+  at_before_end (y ∷ l) x (suc j) lt = at_before_end l x j (omega only (lt))
+
+  pub at_past_end : {A : Type 0} (l : List A) (x : A) (j : ℕ) → suc (length l) ≤ j → get_elem? (l ++ [ x ]) j ≡ none
+  at_past_end [] x zero lt = absurd (omega only (lt))
+  at_past_end [] x (suc j) _ = refl
+  at_past_end (y ∷ l) x zero lt = absurd (omega only (lt))
+  at_past_end (y ∷ l) x (suc j) lt = at_past_end l x j (omega only (lt))
+
+  -- ---- Counting the values
+
+  pub live : Cells V → ℕ
+  live [] = 0
+  live ((_, some _) ∷ rest) = suc (live rest)
+  live ((_, none) ∷ rest) = live rest
+
+  pub live_pairs : (at : ℕ) (map : Cells V) → length (pairs_from at map) ≡ live map
+  unfolding live
+  live_pairs _ [] = refl
+  live_pairs at ((_, some _) ∷ rest) = ap suc (live_pairs (suc at) rest)
+  live_pairs at ((_, none) ∷ rest) = live_pairs (suc at) rest
+
+  pub count_live : (map : Cells V) → count map ≡ live map
+  count_live map = live_pairs 0 map
+
+  -- A write to a slot changes the count by what it does to that slot.
+  pub live_set : (map : Cells V) (i : ℕ) (old new : ℕ × Option V) → get_elem? map i ≡ some old
+      → live (set map i new) + live (old ∷ []) ≡ live map + live (new ∷ [])
+  unfolding live
+  live_set [] _ _ _ e = absurd (some_none (sym e))
+  live_set (c ∷ rest) zero old new e =
+      let same : c ≡ old = some_inj e in
+      subst (λ x. live (new ∷ rest) + live (old ∷ []) ≡ live (x ∷ rest) + live (new ∷ [])) (sym same) (step old new)
+    where
+      step : (a b : ℕ × Option V) → live (b ∷ rest) + live (a ∷ []) ≡ live (a ∷ rest) + live (b ∷ [])
+      step (_, some _) (_, some _) = refl
+      step (_, some _) (_, none) = omega
+      step (_, none) (_, some _) = omega
+      step (_, none) (_, none) = refl
+  live_set (c ∷ rest) (suc i) old new e = shift c (live_set rest i old new e)
+    where
+      shift : (d : ℕ × Option V) → live (set rest i new) + live (old ∷ []) ≡ live rest + live (new ∷ [])
+          → live (d ∷ set rest i new) + live (old ∷ []) ≡ live (d ∷ rest) + live (new ∷ [])
+      shift (_, some _) h = omega only (h)
+      shift (_, none) h = h
+
+  pub live_some : (v : ℕ) (x : V) → live ((v, some x) ∷ []) ≡ 1
+  unfolding live
+  live_some _ _ = refl
+
+  pub live_none : (v : ℕ) → live ((v, none) ∷ []) ≡ 0
+  unfolding live
+  live_none _ = refl
+
+  pub live_le : (map : Cells V) → live map ≤ length map
+  unfolding live
+  live_le [] = omega
+  live_le ((_, some _) ∷ rest) = omega only (live_le rest)
+  live_le ((_, none) ∷ rest) = omega only (live_le rest)
+
+  pub live_append : (map : Cells V) (cell : ℕ × Option V) → live (map ++ [ cell ]) ≡ live map + live (cell ∷ [])
+  unfolding live
+  live_append [] (_, some _) = refl
+  live_append [] (_, none) = refl
+  live_append ((_, some _) ∷ rest) cell = ap suc (live_append rest cell) ∙ omega
+  live_append ((_, none) ∷ rest) cell = live_append rest cell
+
+  -- ---- Steps of the iterators
+
+  pub drop_past : {A : Type 0} (l : List A) (i : ℕ) → length l ≤ i → drop i l ≡ []
+  drop_past [] zero _ = refl
+  drop_past [] (suc _) _ = refl
+  drop_past (_ ∷ _) zero le = absurd (omega only (le))
+  drop_past (_ ∷ l) (suc i) le = drop_past l i (omega only (le))
+
+  -- Past a slot without a value.
+  pub pairs_skip : (map : Cells V) (at : ℕ) (cell : ℕ × Option V) → get_elem? map at ≡ some cell → cell.1 ≡ none
+      → pairs_from (at + 1) (drop (at + 1) map) ≡ pairs_from at (drop at map)
+  pairs_skip map at (v, x) found empty =
+      let next : suc at ≡ at + 1 = omega in
+      sym (ap (pairs_from at) (drop_next map at found)
+        ∙ ap (λ o. pairs_from at ((v, o) ∷ drop (at + 1) map)) empty
+        ∙ ap (λ n. pairs_from n (drop (at + 1) map)) next)
+
+  -- At a slot with a value.
+  pub pairs_take : (map : Cells V) (at v : ℕ) (x : V) → get_elem? map at ≡ some (v, some x)
+      → pairs_from at (drop at map) ≡ ((at, v), x) ∷ pairs_from (at + 1) (drop (at + 1) map)
+  pairs_take map at v x found =
+      let next : suc at ≡ at + 1 = omega in
+      ap (pairs_from at) (drop_next map at found) ∙ ap (λ n. ((at, v), x) ∷ pairs_from n (drop (at + 1) map)) next
+
+  -- What the slab says of a slot, as an element of its list.
+  pub slab_flat_some : {T : Type 0} (o : Option (Option T)) {y : T} → slab_flat o ≡ some y → o ≡ some (some y)
+  slab_flat_some none e = absurd (some_none (sym e))
+  slab_flat_some (some s) e = ap some e
+
+  pub slab_flat_none : {T : Type 0} (o : Option (Option T)) → slab_flat o ≡ none → (o ≡ none) ⊎ (o ≡ some none)
+  slab_flat_none none _ = inl refl
+  slab_flat_none (some s) e = inr (ap some e)
+
+  -- ---- What a key finds, from the versions and the slab
+
+  pub resolve_slot : (vs : List ℕ) (slab : Slab (Option V)) → length vs ≡ length slab.slots
+      → (key : Key) (v : ℕ) → get_elem? vs key.0 ≡ some v → eqb v key.1 ≡ true
+      → resolve (cells vs slab.slots) key ≡ flat (slab_get slab key.0)
+  resolve_slot vs slab same key v version equal =
+      let slot = has_some slab.slots key.0 (subst (λ n. key.0 < n) same (at_bound vs key.0 version)) in
+      resolve_at (cells vs slab.slots) key (v, flat slot.0) (cell_at vs slab.slots key.0 v slot.0 version slot.1)
+      ∙ ap (λ b. cond b (flat slot.0) none) equal
+      ∙ sym (ap (λ o. flat (slab_flat o)) slot.1)
+
+  pub resolve_version : (vs : List ℕ) (slab : Slab (Option V)) → length vs ≡ length slab.slots
+      → (key : Key) (v : ℕ) → get_elem? vs key.0 ≡ some v → eqb v key.1 ≡ false
+      → resolve (cells vs slab.slots) key ≡ none
+  resolve_version vs slab same key v version other =
+      let slot = has_some slab.slots key.0 (subst (λ n. key.0 < n) same (at_bound vs key.0 version)) in
+      resolve_at (cells vs slab.slots) key (v, flat slot.0) (cell_at vs slab.slots key.0 v slot.0 version slot.1)
+      ∙ ap (λ b. cond b (flat slot.0) none) other
+
+  pub resolve_past : (vs : List ℕ) (ss : List (Option (Option V))) (key : Key) → length vs ≤ key.0
+      → resolve (cells vs ss) key ≡ none
+  resolve_past vs ss key past = resolve_out (cells vs ss) key (cell_out vs ss key.0 past)

@@ -1,0 +1,171 @@
+-- Copyright 2026 The slotmap-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What `remove` does: the slot loses its value and gets a later version, or keeps its version for good.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌, ◌-◌, ◌^◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same, has_some
+from Rattle.slotmap.crate.proofs.Cells use
+    bool_cases, cell_at, cells_set, cells_set_slot, count_live, eqb_false, eqb_ne, eqb_refl, eqb_true, length_cells,
+    live, live_none, live_set, live_some, resolve_at, resolve_past, set_same, some_inj, some_none, true_false
+from Rattle.slotmap.crate.proofs.Inserting use cond_none
+from Rattle.slotmap.crate.proofs.Lending use Fits
+from Rattle.slotmap.crate.proofs.Writes use DeadCell, View, dead_mk, sets_at
+from Rattle.slotmap.specs use Cells, Dead, Key, Sets, cells, count, flat, is_some, resolve
+from native.Bool use eqb
+from native.List use get_elem?, length, length-set, set
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ {V : Type 0} where
+  -- The slot of a key that finds a value.
+  pub record Live (vs : List ℕ) (ss : List (Option (Option V))) (key : Key) : Type 0 where
+    pub value : V
+    pub version : get_elem? vs key.0 ≡ some key.1
+    pub slot : get_elem? ss key.0 ≡ some (some (some value))
+
+  pub live_key : (vs : List ℕ) (ss : List (Option (Option V))) (key : Key) → length vs ≡ length ss
+      → is_some (resolve (cells vs ss) key) ≡ true → Live vs ss key
+  live_key vs ss key same found =
+      let cases : (key.0 < length vs) ⊎ (length vs ≤ key.0) = omega in
+      elim cases [
+        | inl lt ↦
+            let v = has_some vs key.0 lt in
+            let s = has_some ss key.0 (subst (λ n. key.0 < n) same lt) in
+            let at : resolve (cells vs ss) key ≡ cond (eqb v.0 key.1) (flat s.0) none =
+                resolve_at (cells vs ss) key (v.0, flat s.0) (cell_at vs ss key.0 v.0 s.0 v.1 s.1) in
+            elim (bool_cases (eqb v.0 key.1)) [
+              | inl t ↦
+                  let same_version : v.0 ≡ key.1 = eqb_true v.0 key.1 t in
+                  let has : is_some (flat s.0) ≡ true = sym (ap is_some (at ∙ ap (λ b. cond b (flat s.0) none) t)) ∙ found in
+                  pick s.0 s.1 has (subst (λ w. get_elem? vs key.0 ≡ some w) same_version v.1)
+              | inr f ↦
+                  absurd (true_false (sym found ∙ ap is_some (at ∙ ap (λ b. cond b (flat s.0) none) f)))
+            ]
+        | inr ge ↦ absurd (true_false (sym found ∙ ap is_some (resolve_past vs ss key ge)))
+      ]
+    where
+      pick : (s : Option (Option V)) → get_elem? ss key.0 ≡ some s → is_some (flat s) ≡ true
+          → get_elem? vs key.0 ≡ some key.1 → Live vs ss key
+      pick (some (some y)) e _ ev = record { value = y; version = ev; slot = e }
+      pick (some none) _ h _ = absurd (true_false (sym h))
+      pick none _ h _ = absurd (true_false (sym h))
+
+  -- What `remove` did, in the words of the versions and the slots.
+  pub record Removal (vs : List ℕ) (ss : List (Option (Option V))) (vs2 : List ℕ) (ss2 : List (Option (Option V)))
+      (n : ℕ) (key : Key) : Type 0 where
+    pub fits : Fits vs ss n
+    pub live : Live vs ss key
+    pub way : ((2 ^ 32 - 2 ≤ key.1) × (vs2 ≡ vs) × (ss2 ≡ set ss key.0 (some none)))
+            ⊎ ((key.1 < 2 ^ 32 - 2) × (vs2 ≡ set vs key.0 (key.1 + 1)) × (ss2 ≡ set ss key.0 none))
+
+  pub live_cell : (vs : List ℕ) (ss : List (Option (Option V))) (key : Key) (l : Live vs ss key)
+      → get_elem? (cells vs ss) key.0 ≡ some (key.1, some l.value)
+  live_cell vs ss key l = cell_at vs ss key.0 key.1 (some (some l.value)) l.version l.slot
+
+  pub live_resolve : (vs : List ℕ) (ss : List (Option (Option V))) (key : Key) (l : Live vs ss key)
+      → resolve (cells vs ss) key ≡ some l.value
+  live_resolve vs ss key l =
+      resolve_at (cells vs ss) key (key.1, some l.value) (live_cell vs ss key l)
+      ∙ ap (λ b. cond b (some l.value) none) (eqb_refl key.1)
+
+  pub live_count : (vs : List ℕ) (ss : List (Option (Option V))) (key : Key) (l : Live vs ss key)
+      → 1 ≤ live (cells vs ss)
+  live_count vs ss key l =
+      let moved = live_set (cells vs ss) key.0 (key.1, some l.value) (key.1, none) (live_cell vs ss key l) in
+      omega only (moved, live_some key.1 l.value, live_none key.1)
+
+  mod _ {vs : List ℕ} {ss : List (Option (Option V))} {vs2 : List ℕ} {ss2 : List (Option (Option V))}
+      {n : ℕ} {key : Key} (step : Removal vs ss vs2 ss2 n key) where
+
+    -- The slot after: no value, and the same version or the next.
+    pub after_cell : (w : ℕ) × (key.1 ≤ w) × (w < 2 ^ 32 - 1 ⊎ (2 ^ 32 - 2 ≤ key.1)) × (cells vs2 ss2 ≡ set (cells vs ss) key.0 (w, none))
+        × ((ss2 ≡ set ss key.0 (some none)) ⊎ ((ss2 ≡ set ss key.0 none) × (w < 2 ^ 32 - 1)))
+        × (vs2 ≡ set vs key.0 w)
+    after_cell =
+        elim step.way [
+          | inl a ↦
+              ( key.1, omega, inr a.0
+              , ap (λ l. cells l ss2) a.1 ∙ ap (cells vs) a.2
+                ∙ cells_set_slot vs ss key.0 key.1 (some none) step.live.version
+              , inl a.2
+              , a.1 ∙ sym (set_same {V = V} vs key.0 key.1 step.live.version) )
+          | inr b ↦
+              ( key.1 + 1, omega, inl (omega only (b.0))
+              , ap (λ l. cells l ss2) b.1 ∙ ap (cells (set vs key.0 (key.1 + 1))) b.2
+                ∙ cells_set vs ss key.0 (key.1 + 1) none
+              , inr (b.2, omega only (b.0))
+              , b.1 )
+        ]
+
+    pub step_after : Sets key none (cells vs ss) (cells vs2 ss2)
+    step_after =
+        let w = after_cell in
+        let sets = sets_at (cells vs ss) key.0 (key.1, some step.live.value) (w.0, none) key refl (live_cell vs ss key step.live)
+            (λ k off.
+              let away : eqb key.1 k ≡ false = eqb_ne key.1 k (λ p. eqb_false k key.1 off (sym p)) in
+              cond_none (eqb w.0 k) ∙ sym (ap (λ b. cond b (some step.live.value) none) away))
+            (λ k d. elim d [ | inl lt ↦ inl (omega only (lt, w.1)) | inr p ↦ absurd (some_none p.1) ]) in
+        subst (λ m. Sets key none (cells vs ss) m) (sym w.3)
+          (subst (λ x. Sets key x (cells vs ss) (set (cells vs ss) key.0 (w.0, none))) (cond_none (eqb w.0 key.1)) sets)
+
+    pub step_dead : Dead (cells vs2 ss2) key
+    step_dead =
+        let w = after_cell in
+        let below : key.0 < length (cells vs ss) =
+            subst (λ n. key.0 < n) (sym (length_cells vs ss step.fits.0)) (at_bound vs key.0 step.live.version) in
+        let cases : (key.1 < w.0) ⊎ (w.0 ≡ key.1) = omega only (w.1) in
+        dead_mk (cells vs2 ss2) key (w.0, none)
+          (ap (λ m. get_elem? m key.0) w.3 ∙ at_set_same (cells vs ss) key.0 (w.0, none) below)
+          (elim cases [ | inl lt ↦ inl lt | inr eq ↦ inr (eq, refl) ])
+
+    pub step_live : live (cells vs2 ss2) + 1 ≡ live (cells vs ss)
+    step_live =
+        let w = after_cell in
+        let moved = live_set (cells vs ss) key.0 (key.1, some step.live.value) (w.0, none) (live_cell vs ss key step.live) in
+        ap (λ m. live m + 1) w.3 ∙ omega only (moved, live_some key.1 step.live.value, live_none w.0)
+
+    pub step_counted : count (cells vs2 ss2) + 1 ≡ count (cells vs ss)
+    step_counted = ap (λ k. k + 1) (count_live (cells vs2 ss2)) ∙ step_live ∙ sym (count_live (cells vs ss))
+
+    pub step_fits : Fits vs2 ss2 (n - 1)
+    step_fits =
+        let w = after_cell in
+        let lv : length vs2 ≡ length vs = ap length w.5 ∙ length-set vs key.0 w.0 in
+        let ls : length ss2 ≡ length ss =
+            elim w.4 [ | inl a ↦ ap length a ∙ length-set ss key.0 (some none) | inr b ↦ ap length b.0 ∙ length-set ss key.0 none ] in
+        ( lv ∙ step.fits.0 ∙ sym ls
+        , subst (λ k. k < 2 ^ 32 - 1) (sym lv) step.fits.1
+        , omega only (step.fits.2, step_counted)
+        , λ at v eat esat.
+            elim (bool_cases (eqb at key.0)) [
+              | inl t ↦
+                  let there : at ≡ key.0 = eqb_true at key.0 t in
+                  let vbelow : key.0 < length vs = at_bound vs key.0 step.live.version in
+                  let sbelow : key.0 < length ss = at_bound ss key.0 step.live.slot in
+                  let version : v ≡ w.0 =
+                      some_inj (sym eat ∙ ap (λ l. get_elem? l at) w.5
+                        ∙ subst (λ j. get_elem? (set vs key.0 w.0) j ≡ some w.0) (sym there) (at_set_same vs key.0 w.0 vbelow)) in
+                  elim w.4 [
+                    | inl a ↦
+                        let here : get_elem? ss2 at ≡ some (some none) =
+                            ap (λ l. get_elem? l at) a
+                            ∙ subst (λ j. get_elem? (set ss key.0 (some none)) j ≡ some (some none)) (sym there)
+                                (at_set_same ss key.0 (some none) sbelow) in
+                        absurd (some_none (some_inj (sym here ∙ esat)))
+                    | inr b ↦ subst (λ k. k < 2 ^ 32 - 1) (sym version) b.1
+                  ]
+              | inr f ↦
+                  let ne = eqb_false at key.0 f in
+                  let same_slot : get_elem? ss2 at ≡ get_elem? ss at =
+                      elim w.4 [
+                        | inl a ↦ ap (λ l. get_elem? l at) a ∙ at_set_other ss key.0 at (some none) ne
+                        | inr b ↦ ap (λ l. get_elem? l at) b.0 ∙ at_set_other ss key.0 at none ne
+                      ] in
+                  step.fits.3 at v (sym (ap (λ l. get_elem? l at) w.5 ∙ at_set_other vs key.0 at w.0 ne) ∙ eat)
+                    (sym same_slot ∙ esat)
+            ]
+        )
